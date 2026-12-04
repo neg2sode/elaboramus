@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/
+      - run: node --test test/*.test.js
       - name: Build _site with versioned script and stylesheet links
         run: |
           mkdir _site
