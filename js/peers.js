@@ -299,7 +299,90 @@
     return pipe;
   }
 
-  const P = { createSession, makePipe, MAX_MSG, HIGH_WATER };
+  // ---------- WebRTC (browser only) ----------
+  // One public STUN server, one ordered and reliable data channel named
+  // `elaboramus`. No TURN: devices must reach each other on the network.
+  const ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+  // Wait until ICE gathering is complete (at most 3 s), so the description
+  // carries every candidate and no further signalling is needed.
+  function gathered(pc) {
+    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise(res => {
+      const t = setTimeout(done, 3000);
+      function done() { clearTimeout(t); pc.removeEventListener('icegatheringstatechange', check); res(); }
+      function check() { if (pc.iceGatheringState === 'complete') done(); }
+      pc.addEventListener('icegatheringstatechange', check);
+    });
+  }
+
+  // Keep only what a data channel needs, so the QR code stays small: no TCP
+  // candidates, no media extras.
+  function trimSdp(sdp) {
+    return sdp.split(/\r?\n/).filter(l => l && !/^a=candidate:.* tcp /i.test(l) &&
+      !/^a=(extmap-allow-mixed|msid-semantic|ice-options)/.test(l)).join('\r\n') + '\r\n';
+  }
+
+  // The device that shows the first code: an offer with a data channel.
+  async function rtcOffer() {
+    const pc = new RTCPeerConnection({ iceServers: ICE });
+    const dc = pc.createDataChannel('elaboramus', { ordered: true });
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    return { pc, dc, sdp: trimSdp(pc.localDescription.sdp) };
+  }
+  // The device that scanned it: an answer; the channel arrives when connected.
+  async function rtcAnswer(offerSdp) {
+    const pc = new RTCPeerConnection({ iceServers: ICE });
+    const channel = new Promise(res => { pc.ondatachannel = e => res(e.channel); });
+    await pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc);
+    return { pc, channel, sdp: trimSdp(pc.localDescription.sdp) };
+  }
+  async function rtcFinish(pc, answerSdp) {
+    await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+  }
+
+  // Resolves once the channel is open (rejects after `ms`, or if the
+  // connection fails); then hands it to `connect` as a transport.
+  // A link is down when the channel closes or the connection fails;
+  // `disconnected` gets 5 s to recover first.
+  function rtcAttach(pc, dc, connect, ms = 20000) {
+    return new Promise((resolve, reject) => {
+      let handle = null, settled = false, graceT = 0;
+      const fail = why => { if (settled) return; settled = true; clearTimeout(timer); try { pc.close(); } catch (e) {} reject(new Error(why)); };
+      const timer = setTimeout(() => fail('timeout'), ms);
+      const down = () => {
+        clearTimeout(graceT);
+        if (!settled) { fail('failed'); return; }
+        if (handle) { const h = handle; handle = null; h.closed(); }
+        try { pc.close(); } catch (e) {}
+      };
+      pc.addEventListener('connectionstatechange', () => {
+        const st = pc.connectionState;
+        if (st === 'failed' || st === 'closed') down();
+        else if (st === 'disconnected') { clearTimeout(graceT); graceT = setTimeout(() => { if (pc.connectionState !== 'connected') down(); }, 5000); }
+        else if (st === 'connected') clearTimeout(graceT);
+      });
+      const open = () => {
+        if (settled) return;
+        settled = true; clearTimeout(timer);
+        handle = connect({
+          send: obj => { if (dc.readyState === 'open') dc.send(JSON.stringify(obj)); },
+          buffered: () => dc.bufferedAmount,
+          close: () => { try { dc.close(); } catch (e) {} try { pc.close(); } catch (e) {} },
+        });
+        if (!handle) { fail('no page'); return; }
+        dc.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (handle) handle.receive(m); };
+        dc.onclose = down;
+        resolve(handle);
+      };
+      if (dc.readyState === 'open') open(); else dc.addEventListener('open', open);
+    });
+  }
+
+  const P = { createSession, makePipe, MAX_MSG, HIGH_WATER, rtcOffer, rtcAnswer, rtcFinish, rtcAttach, trimSdp };
   root.Elab = root.Elab || {};
   root.Elab.peers = P;
   if (typeof module === 'object' && module.exports) module.exports = P;

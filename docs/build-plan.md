@@ -38,7 +38,7 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#join=`) |
 | `js/peers.js` | The sync protocol over any transport (`send`, `buffered`, `close`): messages, `peers`, merge, live strokes, fragments, backpressure, hub forwarding; also the in-memory test pipe. Runs in Node. WebRTC links (milestone 6) are transports for it |
 | `js/relay.js` | The swappable relay client: `join`, `publish`, `onMessage`; HKDF and AES-GCM via Web Crypto |
-| `js/pair-qr.js` | QR fallback: code format, QR show and scan |
+| `js/pair-qr.js` | QR fallback: code format (Node-tested), the pairing card, the camera (BarcodeDetector, else jsQR loaded on demand), `#pair=` links |
 | `vendor/` | QR encoder, QR decoder, relay client library if used; each with its licence |
 | `test/*.test.js` | Node tests with `node:test` and `node:assert/strict` |
 | `docs/`, `design/` | These docs and the design boards |

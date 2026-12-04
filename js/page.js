@@ -369,6 +369,7 @@
     open, close, down, move, up, cancel, undo, redo, edit, flush, saveThumb,
     onChange(fn) { changeFns.push(fn); },
     connect: transport => (session ? session.connect(transport) : null),
+    setHub: on => session && session.setHub(on),
     peers: () => (session ? session.peers() : []),
     newId: () => M.strokeId(client, seq++),
     byIds(ids) { const out = []; for (const id of ids) { const x = sh.strokes.get(id); if (x) out.push(x); } return out; },

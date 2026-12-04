@@ -23,6 +23,7 @@
   ];
   const defaultSlots = () => ['#1d1d1fff', '#2554c7ff', '#2f8f4eff', '#b8891aff', '#c93a2eff', '#c26a128c'];
 
+  let peerCount = 0;
   let tool = 'pen', pens = defaultPens(), penIx = 0, slots = defaultSlots();
   let inputMode = 'finger', pencilPrompted = false, undoHinted = false, client = '';
   let fineOpen = false;
@@ -50,7 +51,7 @@
     const rec = P.current();
     if (rec) {
       if ($('menu-rename').hidden) $('menu-name').textContent = rec.name;
-      $('menu-sub').textContent = edited(rec.edited);
+      $('menu-sub').textContent = peerCount ? 'Drawing together · ' + (peerCount + 1) + ' of 4' : edited(rec.edited);
       document.title = rec.name + ' · Elaboramus';
     }
   }
@@ -250,6 +251,15 @@
   const undo = () => { X.end(); P.undo(); };
   const redo = () => { X.end(); P.redo(); };
 
+  // ---------- people ----------
+  // A quiet grey dot on the page menu button while anyone else is connected.
+  function peersChanged(list) {
+    peerCount = list.length;
+    $('live-dot').hidden = !peerCount;
+    $('menu-btn').setAttribute('aria-label', peerCount ? 'Page menu, ' + (peerCount + 1) + ' people drawing' : 'Page menu');
+    refresh();
+  }
+
   // ---------- first-use prompts ----------
   function pencilSeen() {
     if (pencilPrompted || inputMode === 'pencil') return;
@@ -390,9 +400,25 @@
 
   // ---------- routing ----------
   let routing = Promise.resolve();
-  function route() { routing = routing.then(doRoute, doRoute).catch(e => console.warn('Elaboramus: route failed', e)); }
+  function route() {
+    routing = routing.then(doRoute, doRoute).catch(e => console.warn('Elaboramus: route failed', e));
+    return routing;
+  }
+  // Open a page from code (pairing): resolves once it is showing.
+  function goToPage(id) {
+    history.pushState(null, '', '#/page/' + id);
+    return route();
+  }
 
   async function doRoute() {
+    // A pairing link: #pair=e1.o.… or e1.a.…
+    if (location.hash.startsWith('#pair=')) {
+      const code = location.hash.slice(6);
+      const cur = P.current();
+      history.replaceState(null, '', cur ? '#/page/' + cur.id : '#/');
+      setTimeout(() => Elab.pair.handleCode(code), 0);
+      if (cur) return;
+    }
     const m = /^#\/page\/([0-9a-z]{10})$/.exec(location.hash);
     const want = m ? m[1] : null;
     const cur = P.current();
@@ -401,7 +427,7 @@
     closePanel();
     closeTapMenu();
     X.end();
-    if (cur) await P.close();
+    if (cur) { if (Elab.pair.busy()) Elab.pair.cancel(); await P.close(); peersChanged([]); }
     if (want) {
       const rec = await S.getPage(want);
       if (rec) {
@@ -506,6 +532,9 @@
     tap($('menu-btn'), () => (menuOpen() ? closeMenu() : openMenu()));
     tap($('m-rename'), startRename);
     tap($('m-select'), () => { closeMenu(); armLasso(); });
+    tap($('m-together'), () => { closeMenu(); Elab.pair.startOffer(); });
+    tap($('m-scan'), () => { closeMenu(); Elab.pair.scan(); });
+    tap($('join'), () => Elab.pair.scan());
     tap($('m-paste'), () => { closeMenu(); X.paste(); });
     tap($('m-space'), () => { closeMenu(); armSpace(); });
     for (const b of document.querySelectorAll('#sel-menu button')) tap(b, () => {
@@ -641,6 +670,7 @@
     tool: () => tool, pen, setTool, selectPen, refresh, dim, toast,
     inputMode: () => inputMode, pencilSeen, fingerTap, undo, redo,
     selectionChanged: placeSelMenu,
+    peersChanged, goToPage,
     undoHintSeen() { if (!undoHinted) { undoHinted = true; S.kvSet('undoHinted', true); } },
   };
   boot();
