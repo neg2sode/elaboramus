@@ -137,7 +137,6 @@
   // ---------- gestures from input.js ----------
   function down(q, eraserButton) {
     if (!rec) return;
-    ui().dim(true);
     if (ui().tool() === 'eraser' || eraserButton) {
       // The Pencil's eraser end (or a mouse eraser button) always erases whole strokes.
       const er = eraserButton && ui().tool() !== 'eraser' ? { mode: 'stroke' } : ui().eraser();
@@ -177,7 +176,6 @@
   }
 
   function up() {
-    ui().dim(false);
     if (cur) {
       clearTimeout(sendT); sendT = 0;
       sendPoints();
@@ -204,7 +202,6 @@
   // Drop the gesture in progress without a trace: a finger that turned out to
   // be the start of a two-finger gesture, or a palm that touched before the Pencil.
   function cancel() {
-    ui().dim(false);
     clearTimeout(sendT); sendT = 0;
     if (cur) {
       if (rec) S.announce({ type: 'cancel', page: rec.id, id: cur.id });

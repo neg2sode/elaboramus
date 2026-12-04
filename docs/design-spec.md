@@ -64,7 +64,7 @@ Each screen has a matching board in `design/` (one HTML file each; read the mark
 2. **Pen.** A pen icon with a short bar in the active pen's colour. Tap to switch to the pen; tap again while it's selected to open the pen panel.
 3. **Eraser.** One tap to switch; tap again for its settings: **Stroke** (removes whole strokes it touches, the default) or **Area** (removes only the ink under it, in three sizes, with a ring showing where it erases). The Pencil's eraser end always removes whole strokes.
 
-The toolbar dims to 35% opacity while drawing, as in Paper today.
+The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 2026).
 
 **Pen panel** (left to right, by how often each part is used):
 
@@ -105,6 +105,8 @@ A pen is only a colour, a width and pressure on or off. There are no pen types: 
 ## Input and gestures
 
 Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"touch"` for a finger and `"mouse"` for a mouse or trackpad. The Pencil and the mouse always draw with the selected tool. What a finger does depends on the Draw with setting, saved per device.
+
+**Pressure** (pens with Pressure on): the Apple Pencil's own; on a Mac with a Force Touch trackpad in Safari, the click force (`webkitForce`), a plain click drawing a little lighter than the Pencil's middle and a force click firm. Force clicks don't open Look Up on the page. Fingers and other mice draw at an even width.
 
 | Finger | Finger mode (default) | Apple Pencil only mode |
 | --- | --- | --- |

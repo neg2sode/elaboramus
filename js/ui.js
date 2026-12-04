@@ -93,7 +93,6 @@
   // Settings are per device: other tabs reload them.
   function saveKv(k, v) { return S.kvSet(k, v).then(() => S.announce({ type: 'kv' })); }
   function savePens() { S.kvSet('pens', pens); saveKv('pen', penIx); }
-  function dim(on) { $('bar').classList.toggle('dim', on); }
 
   // ---------- pen panel ----------
   const panelOpen = () => !$('panel-wrap').hidden;
@@ -715,7 +714,7 @@
 
   window.Elab.ui = {
     tool: () => tool, pen, setTool,
-    eraser: () => ({ mode: eraseMode, r: ERASE_SIZES[eraseSize].r }), selectPen, refresh, dim, toast,
+    eraser: () => ({ mode: eraseMode, r: ERASE_SIZES[eraseSize].r }), selectPen, refresh, toast,
     inputMode: () => inputMode, pencilSeen, fingerTap, undo, redo,
     selectionChanged: placeSelMenu,
     peersChanged, goToPage,

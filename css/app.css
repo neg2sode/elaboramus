@@ -78,9 +78,7 @@ html, body {
   display: flex; align-items: center; gap: 2px; padding: 4px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 16px;
   box-shadow: var(--shadow-bar);
-  transition: opacity .2s;
 }
-#bar.dim { opacity: .35; }
 #bar button {
   all: unset; position: relative; box-sizing: border-box; width: 44px; height: 44px; border-radius: 12px;
   display: grid; place-items: center; cursor: pointer; color: var(--icon);

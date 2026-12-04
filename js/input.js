@@ -14,7 +14,11 @@
 
    Touches are ignored while the Pencil is down, and a finger stroke that a
    Pencil interrupts is dropped (palm rejection). Also trackpad pinch,
-   Ctrl/⌘ + wheel and keyboard shortcuts. */
+   Ctrl/⌘ + wheel and keyboard shortcuts.
+
+   Pressure: the Pencil's own; on a Mac with a Force Touch trackpad, Safari's
+   click force (webkitForce: 1 at the click, 2 at a force click, up to 3).
+   Fingers and other mice draw at a steady 0.5. */
 (function () {
   'use strict';
   const C = Elab.canvas;
@@ -35,6 +39,8 @@
   let fling = 0;
   let tg = null;                      // Safari trackpad pinch
   let claimId = null;                 // pointer handed to the selection (lasso, move, space)
+  let force = 0;                      // Force Touch trackpad: last webkitForce, 0 when unknown
+  let forceSeen = false;              // this Mac reports force
 
   function init(scroller) {
     sc = scroller;
@@ -47,21 +53,31 @@
     sc.addEventListener('wheel', wheel, { passive: false });
     for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, gesture, { passive: false });
     sc.addEventListener('contextmenu', e => e.preventDefault());
+    // Force Touch trackpad (Safari on a Mac): pressing harder draws wider, and
+    // a force click doesn't open Look Up.
+    sc.addEventListener('mousedown', e => { if (e.webkitForce > 0) { force = e.webkitForce; forceSeen = true; } });
+    sc.addEventListener('webkitmouseforcechanged', e => { force = e.webkitForce; forceSeen = true; });
+    for (const t of ['webkitmouseforcewillbegin', 'webkitmouseforcedown']) sc.addEventListener(t, e => e.preventDefault());
     addEventListener('keydown', key);
   }
 
   const capture = e => { try { sc.setPointerCapture(e.pointerId); } catch (err) {} };
   function pagePoint(e) {
     const q = C.toPage(e.clientX, e.clientY);
-    q.pr = e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 0.5;
+    q.pr = e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5)
+      : e.pointerType === 'mouse' && force > 0 ? forcePressure(force) : 0.5;
     return q;
   }
+  // A plain click (force 1) draws a little lighter than a Pencil's 0.5, so
+  // pressing harder has room to widen the line; a force click (2) is firm.
+  const forcePressure = f => Math.min(1, f <= 2 ? 0.3 + (f - 1) * 0.5 : 0.8 + (f - 2) * 0.2);
   const fingerDraws = () => U().inputMode() === 'finger';
 
   // ---------- pointers ----------
   function down(e) {
     if (e.pointerType === 'touch') return touchDown(e);
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType === 'mouse' && forceSeen) force = 1;   // pointerdown comes before mousedown
     if (drawId !== null && drawType !== 'touch') return;
     e.preventDefault();
     if (e.pointerType === 'pen') {
