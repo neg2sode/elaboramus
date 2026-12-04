@@ -19,8 +19,11 @@
   const liveStrokes = new Map();      // other tabs' and people's strokes being drawn: id -> {c, w, p, name}
   let session = null;                 // sync with other devices (peers.js)
 
-  // What other people see on this device's name tag, until names can be set.
+  // What other people see on this device's name tag: the name set in the
+  // people list, or the kind of device.
+  let myName = '';
   function deviceName() {
+    if (myName) return myName;
     const ua = navigator.userAgent;
     if (/iPhone/.test(ua)) return 'iPhone';
     if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
@@ -50,14 +53,75 @@
     session = Elab.peers.createSession({
       page: r.id, client, name: deviceName(), sheet: sh, clock: clk,
       onChange: applyPeer, onLive: peerLive,
-      onPeers: list => ui().peersChanged && ui().peersChanged(list),
-      onFull: () => ui().toast('This page is full (4 of 4)'),
+      onPeers: list => { Elab.mesh.peersChanged(list.length); if (ui().peersChanged) ui().peersChanged(list); },
+      onFull: pageFull,
       title: () => (rec && !rec.joined ? rec.name : undefined),
       onTitle: t => { if (rec && rec.joined) adoptName(t); },
+      secret: () => (rec && !rec.left ? rec.secret : undefined),
+      onSecret: adoptSecret,
     });
     rebuild();
     C.setView(r.view);
     ui().refresh();
+    joinMesh();
+  }
+
+  // ---------- drawing together ----------
+  // A shared page (one with a secret) meets the others on its relay channel
+  // whenever it is open, unless this device left the session.
+  function joinMesh() {
+    // On the relay everyone links to everyone, so a QR hub stops forwarding
+    // (forwarded live points would arrive twice).
+    if (rec && rec.secret && !rec.left && session) {
+      Elab.mesh.start(rec.id, rec.secret, session, { onFull: pageFull, onOpen: () => session && session.setHub(false) });
+    }
+  }
+  let fullT = 0;
+  function pageFull() {
+    if (Date.now() - fullT > 3000) ui().toast('This page is full (4 of 4)');
+    fullT = Date.now();
+    if (Elab.pair.full) Elab.pair.full();
+  }
+
+  // Draw together: give the page a secret if it has none, and join its
+  // channel. `given`: the secret from an invitation (a 6-digit code).
+  async function share(given) {
+    if (!rec) return null;
+    const id = rec.id;
+    if (!rec.secret || rec.left || (given && given !== rec.secret)) {
+      const secret = given || rec.secret || Elab.relay.newSecret();
+      rec.secret = secret; delete rec.left;
+      await S.updatePage(id, r => { r.secret = secret; delete r.left; });
+    }
+    joinMesh();
+    return rec && rec.id === id ? rec.secret : null;
+  }
+
+  // A device paired by QR learns the page's secret in hello. If two devices
+  // hold different secrets for the page, both keep the smaller one.
+  async function adoptSecret(secret) {
+    if (!rec || rec.left || rec.secret === secret || (rec.secret && rec.secret < secret)) return;
+    rec.secret = secret;
+    const id = rec.id;
+    await S.updatePage(id, r => { r.secret = secret; });
+    if (rec && rec.id === id) joinMesh();
+  }
+
+  // Leave session: close every link, stop listening, keep the page and its
+  // secret. Draw together (or a new code) joins again.
+  async function leave() {
+    if (!rec) return;
+    rec.left = true;
+    Elab.mesh.stop(true);
+    if (session) session.close();
+    await S.updatePage(rec.id, r => { r.left = true; });
+    ui().refresh();
+  }
+  const inSession = () => !!(rec && rec.secret && !rec.left);
+
+  function setMyName(n) {
+    myName = n;
+    if (session) session.setName(deviceName());
   }
 
   // Save everything, draw the thumbnail and let go of the page.
@@ -66,6 +130,7 @@
     if (cur || erasing) up();
     await flush();
     await saveThumb();
+    Elab.mesh.stop(true);
     if (session) { session.close(); session = null; }
     rec = null;
     sh = M.sheet(); list = []; undoSt = []; redoSt = [];
@@ -410,6 +475,7 @@
     onChange(fn) { changeFns.push(fn); },
     connect: transport => (session ? session.connect(transport) : null),
     setHub: on => session && session.setHub(on),
+    share, leave, inSession, setMyName, deviceName,
     peers: () => (session ? session.peers() : []),
     newId: () => M.strokeId(client, seq++),
     byIds(ids) { const out = []; for (const id of ids) { const x = sh.strokes.get(id); if (x) out.push(x); } return out; },

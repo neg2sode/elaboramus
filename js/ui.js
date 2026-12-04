@@ -23,7 +23,7 @@
   ];
   const defaultSlots = () => ['#1d1d1fff', '#2554c7ff', '#2f8f4eff', '#b8891aff', '#c93a2eff', '#c26a128c'];
 
-  let peerCount = 0;
+  let peerCount = 0, peerList = [], myName = '';
   let tool = 'pen', pens = defaultPens(), penIx = 0, slots = defaultSlots();
   let inputMode = 'finger', pencilPrompted = false, undoHinted = false, client = '';
   let fineOpen = false;
@@ -88,6 +88,47 @@
       $('menu-sub').textContent = peerCount ? 'Drawing together · ' + (peerCount + 1) + ' of 4' : edited(rec.edited);
       document.title = rec.name + ' · Elaboramus';
     }
+    renderPeople();
+  }
+
+  // The people list in the page menu: you first (tap to set your name), then
+  // everyone connected. Leave session shows while the page is shared.
+  const initial = n => (Array.from(String(n || '?').trim())[0] || '?').toUpperCase();
+  function person(name, label, tag) {
+    const el = document.createElement(tag);
+    el.className = 'person';
+    el.setAttribute('role', 'listitem');
+    const av = document.createElement('span');
+    av.className = 'av'; av.setAttribute('aria-hidden', 'true'); av.textContent = initial(name);
+    const nm = document.createElement('span');
+    nm.className = 'nm'; nm.textContent = label;
+    el.append(av, nm);
+    return el;
+  }
+  function renderPeople() {
+    if (!menuOpen()) return;
+    const box = $('people');
+    $('m-leave').hidden = !P.inSession();
+    box.hidden = !peerCount;
+    if (!peerCount) { box.replaceChildren(); return; }
+    const me = person(P.deviceName(), 'You', 'button');
+    me.type = 'button';
+    me.setAttribute('aria-label', 'You, ' + P.deviceName() + '. Change your name');
+    me.addEventListener('click', changeName);
+    box.replaceChildren(me, ...peerList.map(p => person(p.name, p.name || 'Someone', 'span')));
+  }
+  async function changeName() {
+    const n = prompt('Your name, as others see it', myName || P.deviceName());
+    if (n === null) return;
+    myName = n.trim().slice(0, 40);
+    await saveKv('name', myName);
+    P.setMyName(myName);
+    refresh();
+  }
+  async function leaveSession() {
+    if (!confirm('Leave this session? You keep the page; Draw together joins again.')) return;
+    closeMenu();
+    await P.leave();
   }
 
   // Settings are per device: other tabs reload them.
@@ -288,6 +329,8 @@
   // A quiet grey dot on the page menu button while anyone else is connected.
   function peersChanged(list) {
     peerCount = list.length;
+    peerList = list;
+    if (Elab.pair.peers) Elab.pair.peers(peerCount);
     $('live-dot').hidden = !peerCount;
     $('menu-btn').setAttribute('aria-label', peerCount ? 'Page menu, ' + (peerCount + 1) + ' people drawing' : 'Page menu');
     refresh();
@@ -572,6 +615,7 @@
     tap($('m-select'), () => { closeMenu(); armLasso(); });
     tap($('m-together'), () => { closeMenu(); Elab.pair.startOffer(); });
     tap($('m-scan'), () => { closeMenu(); Elab.pair.scan(); });
+    tap($('m-leave'), leaveSession);
     tap($('join'), () => Elab.pair.scan());
     tap($('m-paste'), () => { closeMenu(); X.paste(); });
     tap($('m-space'), () => { closeMenu(); armSpace(); });
@@ -686,6 +730,9 @@
     inputMode = (await S.kvGet('input')) === 'pencil' ? 'pencil' : 'finger';
     pencilPrompted = !!(await S.kvGet('pencilPrompted'));
     undoHinted = !!(await S.kvGet('undoHinted'));
+    const nm = await S.kvGet('name');
+    myName = typeof nm === 'string' ? nm : '';
+    if (myName !== P.deviceName()) P.setMyName(myName);
     const er = await S.kvGet('eraser');
     if (er && typeof er === 'object') {
       eraseMode = er.mode === 'area' ? 'area' : 'stroke';

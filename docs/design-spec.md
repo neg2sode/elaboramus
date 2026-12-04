@@ -76,10 +76,11 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 **Page menu:**
 
 - All pages (back to Home)
-- Page name and "Drawing together · 2 of 4", with a grey circle per person
-- Invite: a QR code with "Scan to join this page. Works for up to 3 more people.", Copy link, Scan a code
+- Page name and "Drawing together · 2 of 4"
+- People, while anyone is connected: a grey circle with an initial and a name per person, You first. Tap You to change the name others see (per device; the device type until then)
+- Draw together (the card with the 6-digit code, its QR code and Copy link; it closes when someone joins) and Scan a code. The design board's invite QR inside the menu became this card (milestone 7)
 - Select, Paste, Add space
-- Rename, Export… (PNG, PDF, JSON), Delete page (red, with a confirmation), Leave session (red)
+- Rename, Export… (PNG, PDF, JSON), Delete page (red, with a confirmation), Leave session (red, with a confirmation; shown while the page is shared)
 
 Home also has **Import**, next to New page, for `.elaboramus.json` files. The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z, or the system undo workaround; clearing is Select all + Delete (milestone 4).
 

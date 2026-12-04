@@ -158,6 +158,16 @@ body.at-home .pill-menu, body.at-home #tap-ring { display: none; }
   -webkit-user-select: text; user-select: text;
 }
 .menu-title .sub { font-size: 13px; color: var(--sub); }
+.people { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: -4px; }
+.people[hidden] { display: none; }
+.person { all: unset; display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; color: var(--sub); max-width: 100%; }
+button.person { cursor: pointer; border-radius: 16px; }
+button.person:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.person .av {
+  flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--avatar); color: var(--text);
+  display: grid; place-items: center; font-size: 12px; font-weight: 600;
+}
+.person .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-list { display: flex; flex-direction: column; padding-top: 6px; border-top: 1px solid var(--line); }
 .menu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 4px 0 8px; }
 .menu-grid[hidden] { display: none; }

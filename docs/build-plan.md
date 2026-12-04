@@ -35,9 +35,10 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `js/select.js` | Lasso, moving a selection, Add space, the clipboard, and Copy, Duplicate, Colour, Delete, Paste, Select all |
 | `js/files.js` | Export (PNG, PDF with one image per A4 page, `.elaboramus.json`) and Import; the PDF writer runs in Node for tests |
 | `js/input.js` | Pointer and touch handling: finger vs Pencil modes, gestures, eraser, lasso, keyboard shortcuts |
-| `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#join=`) |
+| `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#<6-digit code>`, `#<pairing digits>`) |
 | `js/peers.js` | The sync protocol over any transport (`send`, `buffered`, `close`): messages, `peers`, merge, live strokes, fragments, backpressure, hub forwarding; also the in-memory test pipe. Runs in Node. WebRTC links (milestone 6) are transports for it |
-| `js/relay.js` | The swappable relay client (ntfy.sh): `open`, `publish`, `close`; short codes, PBKDF2 and AES-GCM via Web Crypto |
+| `js/relay.js` | The swappable relay client (ntfy.sh): `open`, `publish`, `post`, `close`; short codes (PBKDF2), page secrets (HKDF), AES-GCM via Web Crypto |
+| `js/mesh.js` | Meeting on a shared page's relay channel: everyone linked to everyone, the 4-device limit, reconnecting with backoff, one tab per device, Screen Wake Lock. The decisions run in Node for tests |
 | `js/pair-qr.js` | QR fallback: code format (Node-tested), the pairing card, the camera (BarcodeDetector, else jsQR loaded on demand), `#<digits>` links |
 | `vendor/` | QR encoder, QR decoder, relay client library if used; each with its licence |
 | `test/*.test.js` | Node tests with `node:test` and `node:assert/strict` |
@@ -61,6 +62,7 @@ Build alone-on-one-device first, then sync without a network, then real connecti
 6. **Real connections, QR fallback.** WebRTC data channels, the two-scan QR flow (`design/Pair.dc.html`, `design/Scan.dc.html`), hub forwarding.
    - Done when: two iPads on the same Wi-Fi pair by QR and draw together; a third joins through the hub.
 7. **Relay, groups of 4 and reconnecting.** `relay.js`, invite QR and Copy link in the page menu (`design/PageShare.dc.html`), one-scan joining, linking everyone to everyone, the 4-device limit, reconnect with backoff, Screen Wake Lock, people list, toolbar status dot, Leave session.
+   - Built Dec 4, 2026: the invite is the 6-digit code on the Draw together card (owner's choice) rather than a QR code inside the menu; `mesh.js` does the rest. Waiting on the on-device checks below.
    - Done when: four devices join with one scan each, and an iPad that sleeps and wakes rejoins without anyone tapping.
 8. **Finish.** iPhone layout (panels as bottom sheets), desktop check, accessibility pass, `navigator.storage.persist()`, the Add to Home Screen hint, offline behaviour.
    - Done when: the on-device checklist below passes on iPad, iPhone and one desktop browser.
@@ -77,6 +79,7 @@ Run `node --test test/` before every commit. The tests cover `js/model.js` and t
 - colour flipping: black flips in dark mode, mid colours stay, opacity is kept
 - QR code format round-trip (numeric codes), QR size, and rejection of other text
 - relay messages: encrypt with one secret, fail to decrypt with another
+- the mesh over a fake relay: 2 and 4 devices link to everyone, a fifth hears the page is full, dropped and one-sided links come back, `bye` stops retries, retries stop after the last step
 
 Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and 8 done, check:
 

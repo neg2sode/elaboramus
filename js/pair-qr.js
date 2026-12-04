@@ -1,9 +1,11 @@
 /* Elaboramus pairing (design/Pair.dc.html, design/Scan.dc.html).
 
    With the relay (relay.js): the device on the page shows a 6-digit code,
-   also as a small QR code of the link <site>/#482917. The other device scans
-   or types it, finds the encrypted offer on the relay, and answers there;
-   the two connect directly. One scan, or six digits typed.
+   also as a small QR code of the link <site>/#482917. The code leads to an
+   invitation on the relay (the page's id, name and secret, encrypted with a
+   key from the code); the other device scans or types it, opens the page and
+   meets everyone on the page's own channel (mesh.js). One scan, or six
+   digits typed. A code works for 10 minutes, for up to 3 people.
 
    QR fallback, when the relay can't be reached:
    1. The device on the page shows its WebRTC offer as a QR code.
@@ -243,7 +245,7 @@
   const NO_CONNECT = 'Couldn’t connect. Use the same Wi-Fi, or a phone hotspot.';
   const linkFor = code => location.origin + location.pathname + '#' + code;
 
-  let pending = null;        // { role: 'offer' | 'answer' | 'lookup', pc, dc?, page, code, short?, relay?, key?, since? }
+  let pending = null;        // { role: 'invite' | 'offer' | 'answer' | 'lookup' | 'joining', pc?, dc?, page, code, short?, relay?, peers? }
   let gen = 0;               // bumps on cancel, so stale async steps stop
 
   // QR code as SVG: dark modules on white, sharp at any size. The digits at
@@ -347,55 +349,46 @@
     ui().toast('Connected');
   }
 
-  // Step 1, on the device with the page open.
+  // Draw together, on the device with the page open: a 6-digit code for an
+  // invitation on the relay; the two-scan QR codes if the relay can't be reached.
   async function startOffer() {
     const rec = P.current();
     if (!rec) return;
     cancel();
     const g = gen;
     showCard('offer', rec.name);
+    pending = { role: 'invite', page: rec.id, peers: P.peers().length };
+    let short = null;
+    try { short = await invite(rec, g); } catch (e) { console.warn('Elaboramus: relay', e); }
+    if (g !== gen) return;
+    if (short) {
+      showShort(short);
+      // A code lives 10 minutes; then a fresh one replaces it.
+      setTimeout(() => { if (g === gen && pending && pending.role === 'invite') startOffer(); }, CODE_MS);
+      return;
+    }
     try {
       const o = await R.rtcOffer();
       if (g !== gen) { o.pc.close(); return; }
       pending = { role: 'offer', pc: o.pc, dc: o.dc, page: rec.id };
-      const code = await encode('o', { p: rec.id, s: o.sdp });
-      if (g !== gen) return;
-      // A short code through the relay; the long QR code if it can't be reached.
-      let short = null;
-      try { short = await offerOnRelay(code, g); } catch (e) { console.warn('Elaboramus: relay', e); }
-      if (g !== gen) return;
-      if (short) {
-        showShort(short);
-        // A code lives 10 minutes; then a fresh one replaces it.
-        setTimeout(() => { if (g === gen && pending && !pending.connected) startOffer(); }, CODE_MS);
-      } else showCode(code);
+      showCode(await encode('o', { p: rec.id, s: o.sdp }));
     } catch (e) {
       if (g === gen) showError('This browser can’t connect to other devices.');
     }
   }
 
-  // Put the offer on the relay under a new short code, and listen for the answer.
-  async function offerOnRelay(code, g) {
+  // Put the page's invitation on the relay under a new short code.
+  async function invite(rec, g) {
+    const secret = await P.share();
+    if (!secret || g !== gen) return null;
     const short = L.newCode();
     const { channel, key } = await L.derive(short);
-    const since = Date.now();
-    const ch = await L.open(channel, async text => {
-      const m = await L.unseal(key, text);
-      if (!m || m.k !== 'a' || !(m.at >= since) || g !== gen) return;
-      let d;
-      try { d = await decode(m.c); } catch (e) { return; }
-      if (d.kind === 'a' && pending && pending.role === 'offer' && !pending.answered) {
-        pending.answered = true;
-        finishOffer(d.obj);
-      }
-    }, 0);
-    if (g !== gen) { ch.close(); return null; }
-    pending.relay = ch;
-    await ch.publish(await L.seal(key, { k: 'o', c: code, at: Date.now() }));
+    await L.post(channel, await L.seal(key, { k: 'invite', p: rec.id, s: secret, n: rec.name, at: Date.now() }));
     return short;
   }
 
-  // The other side of a short code: find the offer on the relay, then join.
+  // The other side of a short code: find the invitation, open the page, and
+  // let mesh.js connect to everyone on it.
   async function joinShort(short) {
     cancel();
     const g = gen;
@@ -405,32 +398,58 @@
     try {
       const { channel, key } = await L.derive(short);
       let found;
-      const offer = new Promise(res => { found = res; });
+      const got = new Promise(res => { found = res; });
       ch = await L.open(channel, async text => {
         const m = await L.unseal(key, text);
-        if (m && m.k === 'o' && Date.now() - m.at < CODE_MS) found(m);
+        if (m && m.k === 'invite' && Date.now() - m.at < CODE_MS && /^[0-9a-z]{10}$/.test(m.p) &&
+            typeof m.s === 'string' && /^[\w-]{16,64}$/.test(m.s)) found(m);
       }, CODE_MS / 1000);
       if (g !== gen) { ch.close(); return; }
       pending.relay = ch;
-      const m = await Promise.race([offer, new Promise(res => setTimeout(() => res(null), LOOKUP_MS))]);
+      const m = await Promise.race([got, new Promise(res => setTimeout(() => res(null), LOOKUP_MS))]);
+      ch.close(); ch = null;
       if (g !== gen) return;
+      pending.relay = null;
       if (!m) { showError('No one is sharing with ' + short.slice(0, 3) + ' ' + short.slice(3) + '. Check the code, or ask for a new one.'); return; }
-      const d = await decode(m.c);
-      if (d.kind !== 'o') throw new Error('kind');
-      pending.relay = null;              // join() takes it over
-      join(d.obj, { ch, key });
+      await openInvite(m, g);
     } catch (e) {
       if (ch) ch.close();
       if (g === gen) showError('Couldn’t look up the code. Check the internet connection, or scan their code instead.');
     }
   }
 
+  async function openInvite(m, g) {
+    if (!(await S.getPage(m.p))) {
+      const now = Date.now();
+      const name = typeof m.n === 'string' && m.n.trim() ? m.n.trim().slice(0, 200) : 'Shared page';
+      await S.putPage({ id: m.p, name, created: now, edited: now, clock: 0, view: null });
+    }
+    pending = null;                       // so opening the page doesn't cancel this
+    await ui().goToPage(m.p);
+    if (g !== gen || !P.current() || P.current().id !== m.p) return;
+    pending = { role: 'joining', page: m.p };
+    $('pair').hidden = false;
+    steps([['done', 'Found their page'], ['now', 'Connecting…']]);
+    await P.share(m.s);                   // joins the page's channel
+    if (g !== gen) return;
+    if (P.peers().length) { connected(); return; }
+    setTimeout(() => { if (g === gen && pending && pending.role === 'joining') showError(NO_CONNECT); }, 30000);
+  }
+
+  // Told by the page when people come and go.
+  function peers(n) {
+    if (!pending) return;
+    if ((pending.role === 'joining' && n > 0) || (pending.role === 'invite' && n > pending.peers)) connected();
+    else if (pending.role === 'invite') pending.peers = n;
+  }
+  function full() {
+    if (pending && pending.role === 'joining') showError('This page is full (4 of 4).');
+  }
+
   // Step 2, on the device that scanned the offer: open the page, answer.
-  // `via`: the relay channel a short code found the offer on; the answer goes back there.
-  async function join(o, via) {
-    if (!via) cancel();
+  async function join(o) {
+    cancel();
     const g = gen;
-    if (via) pending = null;            // so opening the page doesn't cancel this
     const had = await S.getPage(o.p);
     if (!had) {
       // Named once the first device says hello.
@@ -438,21 +457,16 @@
       await S.putPage({ id: o.p, name: 'Shared page', created: now, edited: now, clock: 0, view: null, joined: true });
     }
     await ui().goToPage(o.p);
-    if (g !== gen) { if (via) via.ch.close(); return; }
-    if (via) {
-      $('pair').hidden = false;
-      steps([['done', 'Found their page'], ['now', 'Connecting…']]);
-    } else showCard('answer', had ? had.name : '');
+    if (g !== gen) return;
+    showCard('answer', had ? had.name : '');
     try {
       const a = await R.rtcAnswer(o.s);
-      if (g !== gen) { a.pc.close(); if (via) via.ch.close(); return; }
-      pending = { role: 'answer', pc: a.pc, page: o.p, relay: via ? via.ch : null };
-      const code = await encode('a', { p: o.p, s: a.sdp });
-      if (via) await via.ch.publish(await L.seal(via.key, { k: 'a', c: code, at: Date.now() }));
-      else showCode(code);
+      if (g !== gen) { a.pc.close(); return; }
+      pending = { role: 'answer', pc: a.pc, page: o.p };
+      showCode(await encode('a', { p: o.p, s: a.sdp }));
       // Wait for the first device to scan (a few minutes at most).
       const dc = await new Promise((res, rej) => {
-        const t = setTimeout(() => rej(new Error('timeout')), via ? 45 * 1000 : 5 * 60 * 1000);
+        const t = setTimeout(() => rej(new Error('timeout')), 5 * 60 * 1000);
         a.channel.then(ch => { clearTimeout(t); res(ch); });
         a.pc.addEventListener('connectionstatechange', () => { if (a.pc.connectionState === 'failed') { clearTimeout(t); rej(new Error('failed')); } });
       });
@@ -472,10 +486,10 @@
     }
     const g = gen, p = pending;
     $('pair').hidden = false;
-    steps([['done', p.short ? 'They entered the code' : 'They scanned this code'], ['now', 'Connecting…']]);
+    steps([['done', 'They scanned this code'], ['now', 'Connecting…']]);
     try {
       await R.rtcFinish(p.pc, a.s);
-      P.setHub(true);                       // QR fallback: the first device forwards for the others
+      if (!Elab.mesh.onRelay()) P.setHub(true);   // QR fallback: the first device forwards for the others
       await R.rtcAttach(p.pc, p.dc, P.connect);
       if (g === gen) connected();
     } catch (e) {
@@ -602,7 +616,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
 
   Object.assign(Q, {
-    startOffer, handleCode, cancel, linkFor, qrSvg,
+    startOffer, handleCode, cancel, linkFor, qrSvg, peers, full,
     scan: () => openScan(pending && pending.role === 'offer' ? 'Step 2 of 2' : 'Step 1 of 2'),
     busy: () => !!pending,
     link: () => (pending && pending.code ? linkFor(pending.code) : null),

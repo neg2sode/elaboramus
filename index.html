@@ -110,6 +110,7 @@
     <input id="menu-rename" type="text" aria-label="Page name" maxlength="200" enterkeyhint="done" autocomplete="off" hidden>
     <span id="menu-sub" class="sub"></span>
   </div>
+  <div id="people" class="people" role="list" aria-label="People drawing" hidden></div>
   <div class="menu-grid two">
     <button id="m-together" type="button">Draw together</button>
     <button id="m-scan" type="button">Scan a code</button>
@@ -128,6 +129,7 @@
       <button type="button" data-x="json">JSON</button>
     </div>
     <button id="m-delete" class="row danger" type="button">Delete page</button>
+    <button id="m-leave" class="row danger" type="button" hidden>Leave session</button>
   </div>
 </div>
 
@@ -207,6 +209,7 @@
 <script src="js/select.js"></script>
 <script src="js/files.js"></script>
 <script src="js/relay.js"></script>
+<script src="js/mesh.js"></script>
 <script src="js/pair-qr.js"></script>
 <script src="js/input.js"></script>
 <script src="js/ui.js"></script>

@@ -48,6 +48,16 @@
     });
   }
 
+  // Publish once without listening; fails if the relay doesn't answer in 5 s.
+  async function post(channel, text) {
+    const ab = new AbortController();
+    const t = setTimeout(() => ab.abort(), OPEN_MS);
+    try {
+      const r = await fetch(BASE + channel, { method: 'POST', body: text, signal: ab.signal });
+      if (!r.ok) throw new Error('relay ' + r.status);
+    } finally { clearTimeout(t); }
+  }
+
   // ---------- short codes ----------
   function newCode() {
     const b = new Uint32Array(1);
@@ -85,5 +95,17 @@
     } catch (e) { return null; }
   }
 
-  window.Elab.relay = { open, newCode, derive, seal, unseal };
+  // ---------- a page's own channel ----------
+  // A shared page has a secret (16 random bytes); every device on the page
+  // derives the same channel name and AES-GCM key from it with HKDF.
+  function newSecret() { return b64(crypto.getRandomValues(new Uint8Array(16))); }
+  async function derivePage(secret) {
+    const base = await crypto.subtle.importKey('raw', unb64(secret), 'HKDF', false, ['deriveBits', 'deriveKey']);
+    const hk = info => ({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('elaboramus-page-v1'), info: enc.encode(info) });
+    const name = new Uint8Array(await crypto.subtle.deriveBits(hk('channel'), base, 144));
+    const key = await crypto.subtle.deriveKey(hk('key'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    return { channel: 'elab-' + b64(name), key };
+  }
+
+  window.Elab.relay = { open, post, newCode, derive, seal, unseal, newSecret, derivePage };
 })();

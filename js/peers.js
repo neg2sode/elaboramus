@@ -5,8 +5,8 @@
    session.connect(transport) returns { receive(obj), closed() } for the
    transport's owner to call when a message arrives or the link drops.
 
-   Messages (docs/sync-and-storage.md): hello, peers, sheet, begin, pts, end,
-   cancel, erase, restore, move, recolor, full. Every message is JSON with a
+   Messages (docs/sync-and-storage.md): hello, peers, name, sheet, begin, pts,
+   end, cancel, erase, restore, move, recolor, full. Every message is JSON with a
    `type` and the `page` id, and is safe to apply twice and in any order.
    Anything over 16 KB goes as fragments. Plain JavaScript with no DOM, so
    Node runs the same code in tests. */
@@ -191,6 +191,8 @@
         sendRaw(link, hello());
         link.client = msg.client;
         if (typeof msg.title === 'string' && msg.title.trim() && opt.onTitle) opt.onTitle(msg.title.trim().slice(0, 200));
+        // The page's relay secret, so a device paired by QR can reconnect through the relay later.
+        if (typeof msg.secret === 'string' && /^[\w-]{16,64}$/.test(msg.secret) && opt.onSecret) opt.onSecret(msg.secret);
         link.name = typeof msg.name === 'string' ? msg.name.slice(0, 40) : '';
         sendSheet(link);
         announcePeers();
@@ -207,6 +209,10 @@
         return;
       }
       if (msg.type === 'full') { opt.onFull && opt.onFull(); close(link); return; }
+      if (msg.type === 'name') {
+        if (typeof msg.name === 'string') { link.name = msg.name.slice(0, 40); onPeers(peerList()); }
+        return;
+      }
 
       if (msg.type === 'sheet') {
         const ch = M.change();
@@ -243,7 +249,8 @@
     }
 
     // hello: version, this device, its name tag, and the page's name.
-    const hello = () => ({ type: 'hello', page, v: VERSION, client, name, title: opt.title ? opt.title() : undefined });
+    const hello = () => ({ type: 'hello', page, v: VERSION, client, name, title: opt.title ? opt.title() : undefined,
+      secret: opt.secret ? opt.secret() : undefined });
 
     // ---------- links ----------
     function connect(transport) {
@@ -258,10 +265,12 @@
     }
 
     return {
-      connect, local, live,
+      connect, local, live, client,
       peers: peerList,
       setHub(on) { hub = !!on; },
-      setName(n) { name = n; },
+      setName(n) { name = n; broadcast({ type: 'name', page, name }); },
+      // Close the link to one device (it says the link is gone on its side).
+      drop(c) { for (const l of [...links]) if (l.client === c) close(l); },
       close() { for (const l of [...links]) close(l); },
     };
   }

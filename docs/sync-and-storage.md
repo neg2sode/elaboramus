@@ -16,32 +16,41 @@ This design reuses ideas from the Play Online project (room ids, client ids, reb
 
 ## Pairing and reconnecting
 
-Joining a page takes one scan. The invite QR code in the page menu carries everything the new device needs; the rest goes through the relay without anyone tapping.
+Joining a page takes one scan or six typed digits; the rest goes through the relay without anyone tapping. (Milestone 7, Dec 4, 2026: the 6-digit code replaced the planned `#join=<page id>.<secret>` invite link.)
 
 ```
-On the page:  Show invite QR ──camera──▶ New device: Scan the code, derive the key
-New device:   encrypted offer ──▶ Relay ──▶ On the page: Answer automatically
-On the page:  encrypted answer ──▶ Relay ──▶ New device: Connect (set the answer)
-Both:         direct WebRTC data channel open; the relay is no longer used
+On the page:  Draw together ── encrypted invitation ──▶ Relay (code channel)
+New device:   scan or type the code ──▶ find the invitation: page id, name, secret
+New device:   open the page, listen on the page channel, say hi
+Smaller id:   encrypted offer ──▶ Relay (page channel) ──▶ other: answer back
+Both:         direct WebRTC data channel open; the relay only listens for newcomers
 ```
 
-**The invite.** The QR code (and Copy link) is `https://<site>/#join=<page id>.<secret>`. The secret is 16 random bytes in base64url, created with the page's first share and stored with the page. From it, every device derives two values with HKDF (Web Crypto): a **channel name** for the relay and an **AES-GCM key** for the handshake. The relay sees only the channel name and ciphertext.
+**The page secret.** A shared page has a secret: 16 random bytes in base64url, created the first time someone taps Draw together and stored with the page. From it every device derives, with HKDF (Web Crypto), a **channel name** on the relay and an **AES-GCM key** for everything sent there. The relay sees only the channel name and ciphertext. A device paired by QR code learns the secret in `hello`; if two devices ever hold different secrets for one page, both keep the smaller.
 
-**The handshake.**
+**The invitation.** Draw together shows a 6-digit code (`482 917`) and a small QR code of `https://<site>/#482917`. The code names a second channel (SHA-256 of the code) and gives a key (PBKDF2, 200,000 rounds); on it the device publishes the page's id, name and secret, encrypted. The other device scans the QR code, opens the link, or types the code (Join → Type a code), reads the invitation (messages from the last 10 minutes), creates or updates the page, opens it and meets everyone on the page channel. A code works for 10 minutes, for anyone (up to the 4-device limit); then a fresh one replaces it while the card is open. Six digits are easy to type but not a strong secret: the encryption keeps the invitation from casual readers of the relay, not from someone who tries every code within those 10 minutes.
 
-1. The new device opens an `RTCPeerConnection` (one public STUN server, one ordered and reliable data channel named `elaboramus`), creates an offer, waits until ICE gathering is complete (at most 3 s), encrypts the offer and publishes it on the channel with its client id.
-2. Every device on that page listens on the channel while the page is open. On an offer it creates the answer the same way and publishes it, addressed to the sender's client id.
-3. The new device sets the answer. When the data channel opens, both send `hello` and merge (see Messages and merge).
+**Meeting on the page channel** (`js/mesh.js`). Every device with a shared page open listens on the page's channel, unless it left the session. Messages, all sealed with the page key:
 
-**More than two people.** After connecting, each device sends a `peers` message listing who else it is linked to. A device that is missing a link to someone on that list sends that device an offer over the relay, so everyone ends up linked to everyone. A page allows 4 devices; a fifth gets "This page is full (4 of 4)".
+| `k` | Fields | Sent when |
+| --- | --- | --- |
+| `hi` | `from`, `peers` (who it's linked to) | It opens the page, comes back to the front or online, loses a link (retries), or replies to a newcomer |
+| `offer` | `from`, `to`, `id`, `sdp` | It hears a `hi` from a device it isn't linked to and its client id is the smaller one |
+| `answer` | `from`, `to`, `id`, `sdp` | An offer arrives for it |
+| `bye` | `from` | It leaves the session or closes the page: the others don't retry |
 
-**Reconnecting.** When a link drops, or the app comes back to the front, the device publishes a new offer on the page's channel and the others answer. No scanning is needed, and the merge restores anything drawn while apart. Retries back off from 1 s to 30 s.
+Every message also has `at` (sent time) and `n` (a nonce); repeats and anything older than 2 minutes are ignored. The `sdp` is the compact pairing code (see QR fallback), a few hundred digits, so a message stays far under ntfy.sh's 4 KB limit. Each link is one `RTCPeerConnection` (one public STUN server, one ordered and reliable data channel named `elaboramus`, ICE gathered for at most 3 s); when it opens, both send `hello` and merge (see Messages and merge).
+
+- **Everyone to everyone.** Each pair of devices that hear each other links once, so 4 devices make 6 links. Two offers crossing: the smaller id's wins.
+- **Full.** A device already linked to 3 others doesn't offer; it replies `hi`, and a newcomer with no links that hears a `hi` listing 3 others (not itself) shows "This page is full (4 of 4)" and stops. A fifth link that still arrives gets `full`.
+- **Leftover links.** A `hi` that doesn't list a device it is linked to means the sender lost that link (it slept, say); the device drops its leftover end and they link again. An offer from a linked device does the same.
+- **One tab per device.** A Web Lock per page lets one tab join the channel; the device's other tabs pass their changes on through it.
+
+**Reconnecting.** A device that loses a link says `hi` again after 1, 2, 4, 8, 16 and 30 s, then waits: the other side says `hi` itself when it comes back (`visibilitychange` to visible, `online`, `pageshow`), and opening the page says `hi` too. No scanning, and the merge restores anything drawn while apart. Retries are few on purpose: ntfy.sh limits how many messages one address may publish a day.
 
 **The relay.** ntfy.sh (owner's choice, Dec 4, 2026), a free public publish-and-subscribe service over HTTPS: messages are POSTed to `https://ntfy.sh/<channel>` and read with Server-Sent Events (`/sse?since=…`, which replays recent messages). It is used through one small module (`relay.js`: `open(channel, onMessage, sinceSec)` giving `publish` and `close`), so it stays swappable. If it can't be reached within 5 s, pairing falls back to the QR codes.
 
-**Short codes (built Dec 4, 2026, ahead of the invite links).** Draw together shows a 6-digit code (`482 917`) and a small QR code of `https://<site>/#482917`. Both devices derive from the code a channel name (SHA-256) and an AES-GCM key (PBKDF2, 200,000 rounds). The first device publishes its encrypted offer; the other device scans the QR code, opens the link, or types the code (Join → Type a code), finds the offer, and publishes its encrypted answer; the first device connects without a second scan. A code lives 10 minutes (then a fresh one replaces it) and is used once. Six digits are easy to type but not a strong secret: the encryption keeps the handshake from casual readers of the relay, not from someone who tries every code.
-
-**QR fallback.** If the relay can't be reached within 5 s, the page menu offers the two-scan flow from the design (`Pair.dc.html`, `Scan.dc.html`): the device on the page shows its offer as a QR code, the new device scans it and shows its answer, and the first device scans that. The offer and answer travel as links, `https://<site>/#<digits>`, so the system camera can open them too; the link is also shown as text under the QR code. The digits are one big decimal number holding a compact binary form (changed Dec 4, 2026: first from deflated JSON, then from base64url, because the codes were too dense to scan): the kind (offer or answer), the DTLS role, the page id, the ICE username fragment and password (6 bits a character), the DTLS sha-256 fingerprint, and up to 3 UDP candidates, local ones first (host IPv4, mDNS name, server-reflexive IPv4, then IPv6). Everything else in the SDP is the same for every Elaboramus data channel and is rebuilt on arrival. The QR code puts the site in a byte segment and the digits in a numeric segment (3.3 bits a digit), so it is about 41–45 modules. The page's name comes in `hello` (`title`): a page joined from a code is called "Shared page" until then. In this mode the first device acts as the hub and forwards messages between the others. Until milestone 7, the page menu offers Draw together (show a code) and Scan a code directly, and Home has Join (scan).
+**QR fallback.** If the relay can't be reached within 5 s, the page menu offers the two-scan flow from the design (`Pair.dc.html`, `Scan.dc.html`): the device on the page shows its offer as a QR code, the new device scans it and shows its answer, and the first device scans that. The offer and answer travel as links, `https://<site>/#<digits>`, so the system camera can open them too; the link is also shown as text under the QR code. The digits are one big decimal number holding a compact binary form (changed Dec 4, 2026: first from deflated JSON, then from base64url, because the codes were too dense to scan): the kind (offer or answer), the DTLS role, the page id, the ICE username fragment and password (6 bits a character), the DTLS sha-256 fingerprint, and up to 3 UDP candidates, local ones first (host IPv4, mDNS name, server-reflexive IPv4, then IPv6). Everything else in the SDP is the same for every Elaboramus data channel and is rebuilt on arrival. The QR code puts the site in a byte segment and the digits in a numeric segment (3.3 bits a digit), so it is about 41–45 modules. The page's name comes in `hello` (`title`): a page joined from a code is called "Shared page" until then. In this mode the first device acts as the hub and forwards messages between the others, until the relay can be reached: then everyone (having the page secret from `hello`) links directly and the hub stops forwarding. The page menu has Draw together (shows the code, or these QR codes when the relay can't be reached) and Scan a code; Home has Join.
 
 **Networks.** Devices on the same Wi-Fi usually connect directly. Guest and office Wi-Fi often keep devices apart; a phone hotspot works. There is no TURN relay, so a network that blocks both direct routes can't connect, and the page says: "Couldn't connect. Use the same Wi-Fi, or a phone hotspot."
 
@@ -60,7 +69,7 @@ A page is a set of strokes plus a set of tombstones. A stroke has five fields an
 - **Monoline needs no field.** A pen with pressure off records 0.5 for every point. The drawn width at a point is `w × (0.3 + 1.4 × pressure)`, as in Paper today.
 - **Tombstones.** An erased stroke leaves `id → t` in the page's tombstones, so a stroke erased on one device while devices were apart doesn't come back from another.
 - **Last writer wins per stroke.** `erase`, `restore`, `move` and `recolor` carry a new `t`. A device applies one only if its `t` is newer than what it holds for that stroke. Ties: an erase beats a stroke with the same `t`, and of two different versions with the same `t` (two devices edited the stroke at once with equal clocks) the one whose content sorts higher wins, so every device keeps the same one.
-- **Page record.** `id` (random, 10 base36 characters), `name`, `created`, `edited`, `secret` (once shared), `clock` (highest `t` seen).
+- **Page record.** `id` (random, 10 base36 characters), `name`, `created`, `edited`, `secret` (once shared), `left` (this device left the session), `clock` (highest `t` seen).
 
 ## Messages and merge
 
@@ -68,8 +77,9 @@ Every message is one JSON object with a `type` and the `page` id, under 16 KB. A
 
 | `type` | Fields | Sent when |
 | --- | --- | --- |
-| `hello` | `v`, `client`, `name`, `title` (the page's name) | The channel opens |
+| `hello` | `v`, `client`, `name`, `title` (the page's name), `secret` (the page secret, if shared) | The channel opens |
 | `peers` | `clients` | After `hello`, and whenever a link opens or closes |
+| `name` | `name` | Someone changes their name in the people list |
 | `sheet` | `strokes` (a slice), `gone`, `last` | After `hello`, by both sides |
 | `begin` | `id`, `c`, `w`, `p` (first point) | The pen goes down |
 | `pts` | `id`, `p` (new points only) | Every 40 ms while drawing |
@@ -115,14 +125,14 @@ Every operation is saved to IndexedDB as it happens, one small record per stroke
 | `pages` | page id | The page record, plus the view (`x`, `y` in page units and `zoom`) and a small thumbnail (a PNG Blob, drawn when leaving the page) |
 | `strokes` | `[page id, stroke id]` | One stroke: `t`, `c`, `w`, `p` |
 | `gone` | `[page id, stroke id]` | A tombstone's `t` |
-| `kv` | name | `pens` (3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `pencilPrompted`, `lastPage` |
+| `kv` | name | `pens` (3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `pencilPrompted`, `lastPage`, `name` (this device's name for others) |
 
 Database name `elaboramus`, version 1. `localStorage` holds only `elab.client`.
 
 - **When it saves.** Each finished stroke is one `put`; an erase is a `delete` plus a tombstone; the writes from one animation frame share one transaction. Page records (edited time, scroll) are saved about 1 s after a change. A stroke still being drawn is not saved until the pen lifts.
 - **Opening a page** reads only its strokes (`getAll` on the key range `[pageId]` to `[pageId, '￿']`). Home reads only `pages`.
 - **Several tabs.** Each page has an address, `#/page/<id>`. Tabs announce every operation on a `BroadcastChannel('elaboramus')`. A tab showing the same page draws it; every tab refreshes its page list. Each tab writes only its own operations, and writing the same stroke twice is harmless.
-- **Joining from a link.** `#join=<page id>.<secret>` for a page not on this device creates an empty page with that id and secret, then joins and merges. The page keeps the same id on every device, so later reconnects merge instead of duplicating.
+- **Joining from a code.** An invitation for a page not on this device creates an empty page with that id, name and secret, then joins and merges. The page keeps the same id on every device, so later reconnects merge instead of duplicating.
 - **Keeping data.** Call `navigator.storage.persist()` on first save, and suggest adding to the Home Screen (Safari may clear a site's storage after 7 days without a visit otherwise).
 - **Export** (page menu): PNG of the page, PDF (one image per page height), and `.elaboramus.json` with the page record and strokes for backup. Import accepts that JSON from Home.
 - **Migration from Paper.** If an IndexedDB database `paper` with key `doc` exists, import it once as a page named "Paper", scaled to the 1000-unit page width (see the open question below).
@@ -132,9 +142,9 @@ Database name `elaboramus`, version 1. `localStorage` holds only `elab.client`.
 A dropped link loses no ink: each device keeps drawing and saving, and the next connection merges.
 
 - **Detecting a drop.** A link is down when its channel fires `close` or the connection state becomes `failed` (`disconnected` gets 5 s to recover first). The page menu's people list updates, and the toolbar dot disappears when nobody is left.
-- **Coming back.** On `visibilitychange` to visible, on `online`, and after a drop, the device publishes a fresh offer on the page's relay channel (backoff 1 s to 30 s).
+- **Coming back.** On `visibilitychange` to visible, on `online`, and after a drop, the device says `hi` on the page's relay channel (after a drop: 1 s to 30 s, six tries); see Reconnecting.
 - **Keeping the screen on.** While others are connected, hold a Screen Wake Lock and take it again on `visibilitychange`, so an idle iPad does not lock and drop out.
-- **Leave session** closes every link, stops listening on the relay and keeps the page and its secret, so the person can rejoin later.
+- **Leave session** (page menu, red, with a confirmation) says `bye`, closes every link, stops listening on the relay and keeps the page and its secret. The page stays out of the session, even when reopened, until Draw together or a new code.
 
 **Limits.** At most 4 devices per page. Devices must reach each other on the network (no TURN). The relay is a free public service with no guarantee, which is why the QR fallback stays. No copy of a page exists off the devices, so clearing site data deletes it unless it was exported.
 
