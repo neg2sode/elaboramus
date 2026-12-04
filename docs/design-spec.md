@@ -1,0 +1,140 @@
+# Elaboramus: product and design spec
+
+Dec 4, 2026
+
+## What it is and the rules
+
+Elaboramus is a focused drawing app for iPad (also iPhone and desktop browsers) where up to 4 people in the same room draw on the same page. It is one static web page on GitHub Pages: no accounts and no server of its own. Devices connect directly over WebRTC; `sync-and-storage.md` covers sync and storage.
+
+The name is Latin for "we work it out".
+
+**Design rules**
+
+1. **The ink is the only colour.** Everything around the drawing is greyscale: toolbars, panels, selection, status, avatars. Selected and "on" states are shown by lightness alone (brighter white in dark mode, near-black in light mode), never by a hue.
+2. **Red is the one exception**, used only for destructive actions: Remove pen, Delete selection, Delete page, Leave session.
+3. **Nothing distracts from the drawing.** No notification badges or counts; status is a quiet grey dot. The page background is a flat colour with no ruling, grid or dots.
+4. **Fewer buttons.** The drawing toolbar has three buttons. Settings sit behind a second tap on the thing already selected ("tap to choose, tap again to adjust").
+5. **Follow the system.** Light and dark follow the device setting. Native controls are used where Safari offers them: the iOS colour picker, switches, sliders.
+
+## Visual tokens
+
+These are the exact values used on the design canvas. Light and dark follow `prefers-color-scheme`.
+
+| Token | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `page` | `#f7f7f7` | `#1a1a1a` | The drawing page |
+| `raised` | `#fcfcfc` | `#212121` | Toolbar, panels, menus, cards |
+| `sunken` | `#f0f0f0` | `#141414` | Home grid background |
+| `text` | `#1d1d1f` | `#f2f2f2` | Main text, selection rings |
+| `sub` | `#636366` | `#a1a1a6` | Secondary text |
+| `icon` | `#3a3a3c` | `#d8d8dc` | Toolbar icons |
+| `active` | `#e9e9e9` | `#2e2e2e` | Pressed toolbar button |
+| `line` | `rgba(0,0,0,.08)` | `rgba(255,255,255,.10)` | Borders, dividers |
+| `line2` | `rgba(0,0,0,.18)` | `rgba(255,255,255,.22)` | Stronger outlines, dashed slots |
+| `accent` | `#949494` | `#bfbfbf` | Status dots (someone connected, Live) |
+| `switchOn` | `#1d1d1f` | `#ffffff` | Switches that are on |
+| `avatar` | `#e5e5ea` | `#3a3a3c` | People circles, partner name tag |
+| `danger` | `#c0392b` | `#ff7a6b` | Destructive actions only |
+
+**Type:** the system font (`-apple-system, system-ui, sans-serif`). Sizes: app title 28/650, panel title 17/650, body 14–15, labels 13, captions 12. No other fonts.
+
+**Shape:** toolbar radius 16, buttons 44 × 44 with radius 12, menus radius 18, pen panel radius 28, cards radius 14. One soft shadow for floating surfaces: `0 12px 40px rgba(0,0,0,.14)`; toolbar `0 2px 12px rgba(0,0,0,.06)`.
+
+**Touch targets:** at least 44 × 44 px everywhere.
+
+## Screens
+
+Each screen has a matching board in `design/` (one HTML file each; read the markup for exact layout, sizes and colours, and ignore the `x-dc`, `sc-if`, `sc-for` and `data-props` wrapper, which belongs to the design tool).
+
+| Screen | Board | What it holds |
+| --- | --- | --- |
+| Home | `Main.dc.html`, `HomeDark.dc.html` | Title, page count, Join and New page buttons; a 4-column grid of page cards (thumbnail, name, last edited, a Live tag with a grey dot when people are connected); a dashed New page card |
+| Page | `Page.dc.html` | The drawing, edge to edge, and one floating toolbar at the top right |
+| Pen panel | `PageDark.dc.html` | Opens under the toolbar on a second tap of the pen |
+| Page menu | `PageShare.dc.html` | Opens from the first toolbar button |
+| Finger tap menu | `PageMenu.dc.html` | Apple Pencil only mode: a one-finger tap on the page |
+| Lasso selection | `PageSelect.dc.html` | A dashed grey loop and an action menu |
+| Pairing fallback | `Pair.dc.html`, `Scan.dc.html` | Two-scan pairing, used only when the relay can't be reached |
+
+`HomeDark`, `PageDark` and `PageShare` are thin wrappers that show `Main` or `Page` in another state (dark mode, pen panel open, page menu open).
+
+**Toolbar** (three buttons, left to right):
+
+1. **Page menu.** A grid icon. Shows a 6 px `accent` dot in its top-right corner while anyone else is connected (no count). Opens the page menu.
+2. **Pen.** A pen icon with a short bar in the active pen's colour. Tap to switch to the pen; tap again while it's selected to open the pen panel.
+3. **Eraser.** One tap to switch.
+
+The toolbar dims to 35% opacity while drawing, as in Paper today.
+
+**Pen panel** (left to right, by how often each part is used):
+
+- **Width and pressure:** four width presets (fine, medium, bold, broad). Tap the selected preset again for a slider to fine-tune. A Pressure switch below.
+- **Colours:** a 3 × 2 grid of colour slots. The selected slot has a ring and a small pencil badge.
+- **Pens:** up to 3, drawn as pen shapes; the selected one is raised. A dashed slot adds a pen; a long press removes one.
+- **Footer:** "Draw with: Finger | Apple Pencil only", and a hint: "Tap the selected width or colour again to adjust it · long-press a pen to remove it".
+
+**Page menu:**
+
+- All pages (back to Home)
+- Page name and "Drawing together · 2 of 4", with a grey circle per person
+- Invite: a QR code with "Scan to join this page. Works for up to 3 more people.", Copy link, Scan a code
+- Select, Paste, Add space
+- Rename, Export…, Leave session (red)
+
+**Partner presence:** while someone draws, a small grey name tag (`raised` background, `sub` text) follows their pen tip and fades about 1 s after they lift it.
+
+**Pairing fallback screens:** a centred card with a large QR code, the page name, two numbered steps and Copy link / Scan their code; then a full-screen camera with corner brackets and "Point at the code on the other iPad". Shown only when the relay is unreachable.
+
+## Pens and colours
+
+A pen is only a colour, a width and pressure on or off. There are no pen types: a pen with pressure off is a monoline. Each device keeps its own pens and colour slots; they are not shared with others.
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| Pens | 1 to 3 | Pen 1: ink, medium, pressure on. Pen 2: orange at 55% opacity, broad, pressure off |
+| Width presets (page units) | Fine 1.2 · Medium 2.2 · Bold 4.5 · Broad 9; slider 0.8 to 14 | Medium |
+| Colour slots | 6, each any colour with opacity | Ink `#1d1d1f`, blue `#2554c7`, green `#2f8f4e`, yellow `#b8891a`, red `#c93a2e`, orange `#c26a12` at 55% |
+| Draw with | Finger · Apple Pencil only | Finger |
+
+**Changing a colour slot.** Tap a slot to use it. Tap the selected slot again to open the iOS colour picker for that slot. It is an `<input type="color" alpha colorspace="display-p3">`, so the picker includes an Opacity slider. The picked colour replaces the slot and becomes the active pen's colour. Only the selected slot is a colour input (the others are plain buttons), because iOS Safari does not open the picker from script.
+
+**Colours in light and dark.** A stroke keeps the colour it was drawn with. When a stroke would be hard to see on the viewer's page colour (contrast below 3:1), it is drawn with its lightness flipped in OKLCH (L becomes 1 − L), keeping hue, chroma and opacity. Black ink therefore shows near-white in dark mode, while mid blues and oranges stay as they are. Thumbnails follow the same rule. The swatches in the pen panel show the colour as it will appear in the current mode.
+
+## Input and gestures
+
+Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"touch"` for a finger and `"mouse"` for a mouse or trackpad. The Pencil and the mouse always draw with the selected tool. What a finger does depends on the Draw with setting, saved per device.
+
+| Finger | Finger mode (default) | Apple Pencil only mode |
+| --- | --- | --- |
+| One-finger drag | Draws | Scrolls |
+| Two-finger drag | Scrolls | Scrolls |
+| Two-finger tap | Undo | Undo |
+| One-finger tap | Draws a dot | Opens the finger tap menu (Select, Select all, Paste, Insert space) |
+| Long-press, then drag | Draws | Lasso |
+| Two-finger pinch | Zooms (1× to 6×) | Zooms (1× to 6×) |
+| Three-finger swipe left / right | System undo / redo, if the workaround holds | Same |
+
+- **Selecting in Finger mode:** Select in the page menu turns the next drag into a lasso.
+- **After a lasso:** a menu offers Copy, Duplicate, Colour and Delete (red). Dragging inside the loop moves the strokes; tapping outside ends the selection.
+- **First Apple Pencil seen:** show a one-time prompt, "Apple Pencil detected. Use it for drawing and fingers for scrolling?" with Switch and Not now.
+- **Palm rejection:** in Apple Pencil only mode, touches are ignored for drawing while the Pencil is down.
+- **Undo** covers only this device's own actions (see the sync doc). A first-use hint says "Tap with two fingers to undo".
+- **System undo workaround:** keep a hidden text field focused with `inputmode="none"`, make one invisible edit in it per drawing action so the system undo stack has entries, and handle `beforeinput` events with `inputType` `historyUndo` / `historyRedo` by cancelling them and running Elaboramus's own undo or redo. Fragile: build it last, behind a flag.
+- **Keyboard (iPad keyboard or desktop):** ⌘Z / Ctrl+Z undo, ⇧⌘Z / Ctrl+Y redo, P pen, E eraser, 1–3 pens, ⌘+ / ⌘− / ⌘0 zoom.
+- **Apple Pencil double-tap and squeeze** are not available to web pages, so they do nothing.
+
+## Page width, devices and accessibility
+
+**Page width.** Every page is `PAGE_W = 1000` page units wide and grows downward without limit. The view scales the page to the window's width, so resizing a window rescales the ink instead of cropping or moving it. On windows wider than 1400 CSS px the page stops growing and is centred; the margins are the same `page` colour, so nothing shows. **Zoom** (added by the owner, Dec 4, 2026): pinch with two fingers to zoom from 1× (the page fits the window, as above) to 6×, around the point between the fingers; while zoomed in, the page also scrolls sideways. Finger scrolling has momentum. On a desktop, trackpad pinch or Ctrl/⌘ + wheel zooms, and ⌘+ / ⌘− / ⌘0 zoom in, out and back to fit. Zoom is per device, saved with the page's scroll position, and never changes the ink.
+
+| Device | Notes |
+| --- | --- |
+| iPad with Apple Pencil | The main target. Suggest Apple Pencil only mode once a Pencil is seen |
+| iPad without Pencil | Finger mode (the default) |
+| iPhone | Same page, scaled to the narrow width. Same three-button toolbar; panels become sheets from the bottom. Not yet designed |
+| Mac or PC browser | Mouse or trackpad draws; keyboard shortcuts; panels as on iPad |
+| Home Screen app | Full screen, no tabs. Encourage adding to the Home Screen, because Safari may clear site storage after 7 days without a visit otherwise |
+
+**Accessibility.** Every control is a real `button`, `a`, `input` or `label`, and icon-only buttons have an `aria-label` ("Page menu, 2 people drawing", "Pen. Tap again for pen settings"). Text meets 4.5:1 contrast. Selected states also set `aria-pressed`, `aria-checked` or `aria-expanded`.
+
+**Copy.** Plain and short, in sentence case: "Draw together", "Scan to join this page", "Couldn't connect. Use the same Wi-Fi, or a phone hotspot.", "Add to Home Screen to keep your pages."

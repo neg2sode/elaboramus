@@ -1,0 +1,118 @@
+# Elaboramus: build plan
+
+Dec 4, 2026
+
+## How to use these docs
+
+Build Elaboramus from the existing Paper page (`index.html`) in the order below, finishing each milestone before starting the next. Three docs describe it:
+
+| File in the repo | What it decides |
+| --- | --- |
+| `docs/build-plan.md` (this doc) | Order of work, file layout, tests, deploy |
+| `docs/design-spec.md` | Look and behaviour: tokens, screens, pens, gestures |
+| `docs/sync-and-storage.md` | Pairing, relay, data model, messages, merge, IndexedDB |
+| `design/*.dc.html` | One HTML file per screen with the exact layout, sizes and colours. Read the markup; ignore the `x-dc`, `sc-if`, `sc-for` and `data-props` wrapper, which belongs to the design tool |
+
+**Hard constraints**
+
+- A static site on GitHub Pages: plain HTML, CSS and JavaScript (ES2020+), loaded with classic `<script>` tags. No framework, no bundler, no npm packages at runtime.
+- Third-party code only as small files committed to `vendor/` with their licences: a QR encoder, a QR decoder, and a WebSocket client for the relay if one is needed.
+- Node.js is used only for tests and the build script.
+- Everything works offline except pairing; drawing alone never needs the network.
+
+## Repository layout
+
+One page, split into scripts by job. Each script attaches one object to `window` (`Elab.store`, `Elab.sync`, and so on) and has no imports.
+
+| Path | Role |
+| --- | --- |
+| `index.html` | Markup for Home, the page view, toolbar, pen panel, page menu, tap menu, selection menu and pairing screens; loads the scripts |
+| `css/app.css` | Tokens as CSS custom properties for light and dark (`prefers-color-scheme`), and all styles |
+| `js/model.js` | Pure functions: stroke ids, the `t` clock, merge, tombstones, undo entries, colour flipping. No DOM, so Node can test it |
+| `js/store.js` | IndexedDB: pages, strokes, tombstones, `kv`; `BroadcastChannel` between tabs; persist and migration from Paper |
+| `js/canvas.js` | Drawing and rendering (from Paper's code): page units and scaling, live strokes, thumbnails |
+| `js/page.js` | The open page: its sheet, the `t` clock, undo and redo, turning gestures into operations that are shown and saved |
+| `js/input.js` | Pointer and touch handling: finger vs Pencil modes, gestures, eraser, lasso, keyboard shortcuts |
+| `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#join=`) |
+| `js/peers.js` | WebRTC links, data channels, messages, `peers`, hub forwarding in fallback mode |
+| `js/relay.js` | The swappable relay client: `join`, `publish`, `onMessage`; HKDF and AES-GCM via Web Crypto |
+| `js/pair-qr.js` | QR fallback: code format, QR show and scan |
+| `vendor/` | QR encoder, QR decoder, relay client library if used; each with its licence |
+| `test/*.test.js` | Node tests with `node:test` and `node:assert/strict` |
+| `docs/`, `design/` | These docs and the design boards |
+| `.github/workflows/pages.yml` | Test and deploy to GitHub Pages |
+
+## Milestones
+
+Build alone-on-one-device first, then sync without a network, then real connections. Each milestone ends with its tests passing and a commit.
+
+1. **Foundation.** Split Paper into the files above. Tokens and light/dark. Flat page background (remove the paper styles and their button). Page units with `PAGE_W = 1000` and scaling to the window. Stroke `id`, `t`, colour as `#rrggbbaa`. The new IndexedDB stores, saving one stroke per record. Migration from Paper's `doc`.
+   - Done when: drawing feels as it does in Paper on an iPad, a reload keeps everything, and a Paper drawing appears as a page named "Paper".
+2. **Pages and Home.** Page records, the Home grid with thumbnails (`design/Main.dc.html`), New page, Rename, routing `#/page/<id>`, tabs kept in step with `BroadcastChannel`, Export (PNG, PDF, JSON) and Import (JSON).
+   - Done when: two tabs on the same page show each other's strokes live, and a JSON export imports back identically.
+3. **Pens and input.** The three-button toolbar and the pen panel (`design/Page.dc.html`, `design/PageDark.dc.html`): width presets and fine-tune slider, Pressure, 6 colour slots with the native picker, up to 3 pens. Eraser. Colour flipping between modes. Draw with Finger / Apple Pencil only, every gesture in the design spec's table, the one-time Pencil prompt, keyboard shortcuts. The system-undo workaround last, behind a flag.
+   - Done when: every row of the gestures table works on an iPad with and without a Pencil.
+4. **Selection.** Lasso (`design/PageSelect.dc.html`), move, recolor, delete, duplicate, copy and paste, Add space, the finger tap menu (`design/PageMenu.dc.html`), undo and redo for each.
+   - Done when: each action undoes and redoes cleanly, including after a reload.
+5. **Sync without a network.** `peers.js` over a transport interface. Messages, live strokes, merge, backpressure. A test transport links two or more page instances in one Node process or two browser tabs.
+   - Done when: the merge and conflict tests pass for 2, 3 and 4 instances, including instances that drew while disconnected.
+6. **Real connections, QR fallback.** WebRTC data channels, the two-scan QR flow (`design/Pair.dc.html`, `design/Scan.dc.html`), hub forwarding.
+   - Done when: two iPads on the same Wi-Fi pair by QR and draw together; a third joins through the hub.
+7. **Relay, groups of 4 and reconnecting.** `relay.js`, invite QR and Copy link in the page menu (`design/PageShare.dc.html`), one-scan joining, linking everyone to everyone, the 4-device limit, reconnect with backoff, Screen Wake Lock, people list, toolbar status dot, Leave session.
+   - Done when: four devices join with one scan each, and an iPad that sleeps and wakes rejoins without anyone tapping.
+8. **Finish.** iPhone layout (panels as bottom sheets), desktop check, accessibility pass, `navigator.storage.persist()`, the Add to Home Screen hint, offline behaviour.
+   - Done when: the on-device checklist below passes on iPad, iPhone and one desktop browser.
+
+## Tests and on-device checks
+
+Run `node --test test/` before every commit. The tests cover `js/model.js` and the sync protocol over the test transport:
+
+- ids and the `t` clock; drawing order `(t, id)`
+- merge: union of strokes, tombstones winning over older strokes, newer `t` winning for `erase`, `restore`, `move` and `recolor`
+- the same message applied twice or out of order gives the same page
+- 2, 3 and 4 instances drawing, erasing and undoing while apart, then reconnecting, end up identical
+- undo and redo for every action in the sync doc's table, own actions only
+- colour flipping: black flips in dark mode, mid colours stay, opacity is kept
+- QR code format round-trip (`e1.o.` / `e1.a.`), and rejection of other prefixes
+- relay messages: encrypt with one secret, fail to decrypt with another
+
+Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and 8 done, check:
+
+- [ ] Pencil pressure and palm rejection in Apple Pencil only mode
+- [ ] Finger mode: one finger draws, two scroll, two-finger tap undoes
+- [ ] The iOS colour picker opens from the selected slot and its opacity is kept
+- [ ] Light and dark: black ink shows near-white in dark mode
+- [ ] Two iPads pair by QR; four devices join with one scan each
+- [ ] Lock an iPad for a minute and wake it: it rejoins and catches up
+- [ ] Airplane mode on one device: it keeps drawing; it merges after reconnecting
+- [ ] A guest Wi-Fi that blocks devices shows the "Couldn't connect" message
+
+## Deploy
+
+GitHub Pages serves the site over HTTPS, which the camera, Web Crypto, wake lock and WebRTC need. Use the same Actions setup as the Play Online project:
+
+1. `.github/workflows/pages.yml` runs on every push to `main` (and by hand).
+2. It checks out the repo, sets up Node 22 with `actions/setup-node@v4`, and runs `node --test test/`.
+3. It copies `index.html`, `css/`, `js/`, `vendor/` and a `.nojekyll` file into `_site`, adding a `?v=<commit sha>` version to every script and stylesheet link so iPads don't keep stale copies.
+4. It publishes with `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3` and `actions/deploy-pages@v4`.
+
+Locally, any static server works (`npx serve` or `python3 -m http.server`). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
+
+## Decisions and questions
+
+These were decided on purpose; keep them unless the owner changes them:
+
+- The ink is the only colour; the interface is greyscale, with red only for destructive actions. No badges or counts.
+- Three toolbar buttons: Page menu, Pen, Eraser. Settings open on a second tap of the selected item.
+- Finger drawing is the default everywhere; the choice is saved per device.
+- A pen is colour, width and pressure on or off. No pen types and no pencil texture.
+- At most 3 pens, 6 colour slots and 4 devices per page.
+- No server of our own. The relay carries only encrypted handshakes and must stay swappable; QR pairing stays as the fallback.
+- No frameworks or runtime npm packages.
+
+Ask the owner instead of guessing on:
+
+- [ ] Which public relay to use (see the sync doc's open questions)
+- [ ] How to scale a migrated Paper drawing
+- [ ] Whether a page can stop being shared (rotating its secret)
+- [ ] The iPhone layout, which has no design board yet

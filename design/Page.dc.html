@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Elaboramus page, paired</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
+input[type=color]::-moz-color-swatch{border:none;border-radius:50%}
+</style>
+</helmet>
+<div style="width: 1180px; height: 820px; position: relative; overflow: hidden; background: {{base}}; color: {{text}}; font-family: -apple-system, 'SF Pro Text', system-ui, sans-serif">
+
+  <svg width="1180" height="820" viewBox="0 0 1180 820" fill="none" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; inset: 0" aria-hidden="true">
+    <path d="M160 520c120-210 330-300 430-300s310 90 430 300" stroke="{{ink}}" stroke-width="3"/>
+    <path d="M120 520h940" stroke="{{ink}}" stroke-width="2.6"/>
+    <path d="M250 520V410M340 520V338M430 520V288M520 520V262M600 520V256M680 520V262M770 520V288M860 520V338M950 520V410" stroke="{{ink}}" stroke-width="1.6"/>
+    <path d="M160 520v90M1020 520v90M130 610h60M990 610h60" stroke="{{ink}}" stroke-width="2.2"/>
+    <path d="M190 150c10-8 18 8 28 0s18 8 28 0 18 8 28 0 18 8 28 0M190 186c10-8 18 8 28 0s18 8 28 0 18 8 28 0" stroke="{{ink}}" stroke-width="2"/>
+    <path d="M500 640h200" stroke="{{red}}" stroke-width="2.4"/>
+    <path d="M520 660c10-8 18 8 28 0s18 8 28 0 18 8 28 0 18 8 28 0" stroke="{{red}}" stroke-width="2"/>
+    <path d="M380 300h150" stroke="{{orange}}" stroke-width="14" stroke-opacity="0.45"/>
+    <path d="M760 210c40-40 90-50 130-30" stroke="{{blue}}" stroke-width="2.6"/>
+    <path d="M890 180l-14-14M890 180l-18 4" stroke="{{blue}}" stroke-width="2.6"/>
+    <path d="M840 600c30-20 60-24 90-10s50 16 70 4" stroke="{{blue}}" stroke-width="2.8"/>
+  </svg>
+
+  <div style="position: absolute; left: 1006px; top: 566px; display: flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 13px; background: {{raised}}; border: 1px solid {{line}}; color: {{sub}}; font-size: 13px; font-weight: 500">Mia</div>
+
+  <nav aria-label="Tools" style="position: absolute; top: 16px; right: 16px; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 16px; background: {{raised}}; border: 1px solid {{line}}; box-shadow: 0 2px 12px rgba(0,0,0,0.06)">
+    <button aria-label="Page menu. 2 people drawing" aria-expanded="{{menuStr}}" onClick="{{toggleMenu}}" style="all: unset; cursor: pointer; position: relative; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: {{icon}}; background: {{menuBg}}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>
+      <span aria-hidden="true" style="position: absolute; right: 7px; top: 7px; width: 6px; height: 6px; border-radius: 50%; background: {{live}}"></span>
+    </button>
+    <span style="width: 1px; height: 22px; background: {{line}}; margin: 0 3px"></span>
+
+    <button aria-label="Pen. Tap again to switch pens and change colour or width" aria-pressed="{{p1Pressed}}" aria-expanded="{{openStr}}" onClick="{{pick1}}" style="all: unset; cursor: pointer; position: relative; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: {{icon}}; background: {{p1Bg}}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/><path d="M14 7l3 3"/></svg>
+      <span style="position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 14px; height: 3px; border-radius: 2px; background: {{ink}}"></span>
+    </button>
+    <button aria-label="Eraser" aria-pressed="{{erPressed}}" onClick="{{pickEraser}}" style="all: unset; cursor: pointer; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: {{icon}}; background: {{erBg}}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 19.5L3.9 14.9a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-8.6 8.6z"/><path d="M8.5 19.5H20"/><path d="M7.5 9l7.5 7.5"/></svg>
+    </button>
+  </nav>
+
+  <sc-if value="{{menu}}" hint-placeholder-val="{{ false }}">
+    <div role="dialog" aria-label="Page menu" style="position: absolute; top: 76px; right: 16px; width: 320px; box-sizing: border-box; padding: 8px 16px 12px; border-radius: 18px; background: {{raised}}; border: 1px solid {{line}}; box-shadow: 0 12px 40px rgba(0,0,0,0.14); display: flex; flex-direction: column; gap: 14px; font-size: 14px; color: {{text}}">
+
+      <a href="Main.dc.html" style="margin: 0 -8px; height: 44px; padding: 0 8px; border-radius: 10px; display: flex; align-items: center; gap: 10px; color: {{text}}; text-decoration: none; font-weight: 500">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        All pages
+      </a>
+
+      <div style="display: flex; flex-direction: column; gap: 2px; padding-top: 12px; border-top: 1px solid {{line}}">
+        <span style="font-size: 17px; font-weight: 650">Bridge study</span>
+        <span style="font-size: 13px; color: {{sub}}">Drawing together · 2 of 4</span>
+      </div>
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <span style="height: 32px; padding: 0 12px 0 4px; border-radius: 16px; background: {{base}}; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500">
+          <span style="width: 24px; height: 24px; border-radius: 50%; background: {{avatar}}; color: {{text}}; display: grid; place-items: center; font-size: 11px; font-weight: 700">Y</span>You
+        </span>
+        <span style="height: 32px; padding: 0 12px 0 4px; border-radius: 16px; background: {{base}}; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500">
+          <span style="width: 24px; height: 24px; border-radius: 50%; background: {{avatar}}; color: {{text}}; display: grid; place-items: center; font-size: 11px; font-weight: 700">M</span>Mia
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{live}}"></span>
+        </span>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 14px">
+        <div role="img" aria-label="Invite QR code (placeholder)" style="flex: none; width: 132px; height: 132px; padding: 8px; box-sizing: border-box; border-radius: 12px; background: #ffffff; display: grid; grid-template-columns: repeat(21, minmax(0, 1fr)); grid-template-rows: repeat(21, minmax(0, 1fr))">
+          <sc-for list="{{cells}}" as="cell" hint-placeholder-count="441">
+            <span style="background: {{cell.c}}"></span>
+          </sc-for>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+          <span style="font-size: 13px; line-height: 1.4; color: {{sub}}">Scan to join this page. Works for up to 3 more people.</span>
+          <button style="all: unset; cursor: pointer; height: 40px; border-radius: 10px; background: {{base}}; text-align: center; font-weight: 500">Copy link</button>
+          <a href="Scan.dc.html" style="height: 40px; border-radius: 10px; background: {{base}}; display: grid; place-items: center; font-weight: 500; color: {{text}}; text-decoration: none">Scan a code</a>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; padding-top: 6px; border-top: 1px solid {{line}}; margin: 0 -8px">
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 4px 8px 8px">
+          <button style="all: unset; cursor: pointer; height: 40px; border-radius: 10px; background: {{base}}; text-align: center; font-weight: 500">Select</button>
+          <button style="all: unset; cursor: pointer; height: 40px; border-radius: 10px; background: {{base}}; text-align: center; font-weight: 500">Paste</button>
+          <button style="all: unset; cursor: pointer; height: 40px; border-radius: 10px; background: {{base}}; text-align: center; font-weight: 500">Add space</button>
+        </div>
+        <button style="all: unset; cursor: pointer; height: 44px; padding: 0 8px; border-radius: 10px; display: flex; align-items: center; font-weight: 500">Rename</button>
+        <button style="all: unset; cursor: pointer; height: 44px; padding: 0 8px; border-radius: 10px; display: flex; align-items: center; font-weight: 500">Export…</button>
+        <button style="all: unset; cursor: pointer; height: 44px; padding: 0 8px; border-radius: 10px; display: flex; align-items: center; font-weight: 500; color: {{danger}}">Leave session</button>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{open}}" hint-placeholder-val="{{ false }}">
+    <div role="dialog" aria-label="Pen" style="position: absolute; top: 76px; right: 16px; box-sizing: border-box; border-radius: 28px; background: {{raised}}; border: 1px solid {{line}}; box-shadow: 0 12px 40px rgba(0,0,0,0.14); display: flex; flex-direction: column; color: {{text}}; font-size: 13px; overflow: hidden">
+
+      <div style="display: flex; align-items: stretch; gap: 22px; padding: 0 20px 0 24px">
+
+        <div style="display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 16px 0">
+          <div role="radiogroup" aria-label="Width" style="display: flex; gap: 2px">
+            <button role="radio" aria-checked="false" aria-label="Fine" style="all: unset; cursor: pointer; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{text}}"></span></button>
+            <button role="radio" aria-checked="true" aria-label="Medium, selected. Tap again to fine-tune" style="all: unset; cursor: pointer; width: 44px; height: 44px; border-radius: 22px; box-sizing: border-box; border: 2px solid {{text}}; display: grid; place-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{text}}"></span></button>
+            <button role="radio" aria-checked="false" aria-label="Bold" style="all: unset; cursor: pointer; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center"><span style="width: 13px; height: 13px; border-radius: 50%; background: {{text}}"></span></button>
+            <button role="radio" aria-checked="false" aria-label="Broad" style="all: unset; cursor: pointer; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center"><span style="width: 20px; height: 20px; border-radius: 50%; background: {{text}}"></span></button>
+          </div>
+          <label style="display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 0 4px; font-size: 14px; font-weight: 500">
+            Pressure
+            <input type="checkbox" switch checked style="margin: 0; accent-color: {{switchOn}}">
+          </label>
+        </div>
+
+        <span style="width: 1px; margin: 22px 0; background: {{line}}"></span>
+
+        <div role="radiogroup" aria-label="Colours" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 18px 0; align-content: center">
+          <label aria-label="Colour 1, selected. Tap again to change this colour" style="position: relative; width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer">
+            <input type="color" alpha colorspace="display-p3" value="{{ink}}" style="-webkit-appearance: none; appearance: none; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: none; cursor: pointer; box-shadow: 0 0 0 3px {{raised}}, 0 0 0 5.5px {{text}}">
+            <span aria-hidden="true" style="position: absolute; right: -3px; bottom: -3px; width: 18px; height: 18px; border-radius: 50%; background: {{text}}; color: {{raised}}; display: grid; place-items: center; pointer-events: none; box-shadow: 0 0 0 2px {{raised}}">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/></svg>
+            </span>
+          </label>
+          <button role="radio" aria-checked="false" aria-label="Colour 2" style="all: unset; cursor: pointer; width: 44px; height: 44px; display: grid; place-items: center"><span style="width: 38px; height: 38px; border-radius: 50%; background: {{blue}}"></span></button>
+          <button role="radio" aria-checked="false" aria-label="Colour 3" style="all: unset; cursor: pointer; width: 44px; height: 44px; display: grid; place-items: center"><span style="width: 38px; height: 38px; border-radius: 50%; background: {{green}}"></span></button>
+          <button role="radio" aria-checked="false" aria-label="Colour 4" style="all: unset; cursor: pointer; width: 44px; height: 44px; display: grid; place-items: center"><span style="width: 38px; height: 38px; border-radius: 50%; background: {{yellow}}"></span></button>
+          <button role="radio" aria-checked="false" aria-label="Colour 5" style="all: unset; cursor: pointer; width: 44px; height: 44px; display: grid; place-items: center"><span style="width: 38px; height: 38px; border-radius: 50%; background: {{red}}"></span></button>
+          <button role="radio" aria-checked="false" aria-label="Colour 6" style="all: unset; cursor: pointer; width: 44px; height: 44px; display: grid; place-items: center"><span style="width: 38px; height: 38px; border-radius: 50%; background: {{orange}}; opacity: 0.55"></span></button>
+        </div>
+
+        <span style="width: 1px; margin: 22px 0; background: {{line}}"></span>
+
+        <div role="radiogroup" aria-label="Pens, up to 3" style="display: flex; align-items: flex-end; gap: 14px; height: 140px; overflow: hidden; padding-top: 14px; box-sizing: border-box">
+          <button role="radio" aria-checked="true" aria-label="Pen 1, pressure on" style="all: unset; cursor: pointer; width: 40px; display: block; margin-bottom: -2px">
+            <svg width="40" height="118" viewBox="0 0 40 118" aria-hidden="true"><path d="M20 2l3 10h-6z" fill="{{ink}}"/><path d="M17 12h6l7 26H10z" fill="{{penBody}}"/><rect x="10" y="38" width="20" height="82" rx="2" fill="{{penBody}}"/><rect x="10" y="60" width="20" height="6" fill="{{ink}}"/></svg>
+          </button>
+          <button role="radio" aria-checked="false" aria-label="Pen 2, pressure off" style="all: unset; cursor: pointer; width: 40px; display: block; margin-bottom: -22px">
+            <svg width="40" height="118" viewBox="0 0 40 118" aria-hidden="true"><rect x="18.5" y="2" width="3" height="12" fill="{{orange}}"/><path d="M15 14h10v10h4v14H11V24h4z" fill="{{penBody}}"/><rect x="10" y="38" width="20" height="82" rx="2" fill="{{penBody}}"/><rect x="10" y="60" width="20" height="6" fill="{{orange}}"/></svg>
+          </button>
+          <button aria-label="Add a pen" style="all: unset; cursor: pointer; width: 40px; height: 98px; margin-bottom: -2px; box-sizing: border-box; border: 1.5px dashed {{line2}}; border-bottom: none; border-radius: 10px 10px 0 0; display: grid; place-items: center; color: {{sub}}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 24px 12px; border-top: 1px solid {{line}}; background: {{base}}">
+        <span style="font-size: 13px; font-weight: 500; color: {{sub}}">Draw with</span>
+        <div role="radiogroup" aria-label="Draw with" style="display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: {{raised}}; border: 1px solid {{line}}">
+          <button role="radio" aria-checked="true" style="all: unset; cursor: pointer; height: 36px; padding: 0 14px; border-radius: 8px; background: {{text}}; color: {{raised}}; font-weight: 600; display: flex; align-items: center">Finger</button>
+          <button role="radio" aria-checked="false" style="all: unset; cursor: pointer; height: 36px; padding: 0 14px; border-radius: 8px; color: {{sub}}; display: flex; align-items: center">Apple Pencil only</button>
+        </div>
+        <span style="margin-left: auto; font-size: 12px; color: {{sub}}">Two fingers scroll</span>
+      </div>
+    </div>
+    <p style="position: absolute; top: 290px; right: 28px; margin: 0; font-size: 12px; color: {{sub}}">Tap the selected width or colour again to adjust it · long-press a pen to remove it</p>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"palette":{"editor":"boolean","default":false},"menu":{"editor":"boolean","default":false},"$preview":{"width":1180,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const d = this.props.dark ?? false;
+    const s = this.state || {};
+    const tool = s.tool || 'p1';
+    const open = s.open !== undefined ? s.open : (this.props.palette ?? false);
+    const on = d ? '#2e2e2e' : '#e9e9e9';
+    const off = 'transparent';
+    const menu = s.menu !== undefined ? s.menu : (this.props.menu ?? false);
+    const pick = (t) => () => {
+      if (t === tool && (t === 'p1' || t === 'p2')) this.setState({ tool: t, open: !open, menu: false });
+      else this.setState({ tool: t, open: false, menu: false });
+    };
+    const N = 21, cells = [];
+    const finder = (r, c, r0, c0) => {
+      const y = r - r0, x = c - c0;
+      if (y < 0 || x < 0 || y > 6 || x > 6) return null;
+      if (y === 0 || y === 6 || x === 0 || x === 6) return true;
+      return y >= 2 && y <= 4 && x >= 2 && x <= 4;
+    };
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        let v = finder(r, c, 0, 0);
+        if (v === null) v = finder(r, c, 0, 14);
+        if (v === null) v = finder(r, c, 14, 0);
+        if (v === null) v = (r === 7 || c === 7) ? false : ((r * 5 + c * 11 + r * c) % 5) < 2;
+        cells.push({ c: v ? '#111111' : '#ffffff' });
+      }
+    }
+    return {
+      open,
+      menu,
+      cells,
+      menuStr: menu ? 'true' : 'false',
+      toggleMenu: () => this.setState({ menu: !menu, open: false }),
+      menuBg: menu ? (d ? '#2e2e2e' : '#e9e9e9') : 'transparent',
+      onLive: '#06210f',
+      pick1: pick('p1'), pick2: pick('p2'), pickEraser: pick('eraser'), pickLasso: pick('lasso'),
+      p1Bg: tool === 'p1' ? on : off, p2Bg: tool === 'p2' ? on : off,
+      erBg: tool === 'eraser' ? on : off, laBg: tool === 'lasso' ? on : off,
+      p1Pressed: tool === 'p1' ? 'true' : 'false', p2Pressed: tool === 'p2' ? 'true' : 'false',
+      erPressed: tool === 'eraser' ? 'true' : 'false', laPressed: tool === 'lasso' ? 'true' : 'false',
+      base: d ? '#1a1a1a' : '#f7f7f7',
+      raised: d ? '#212121' : '#fcfcfc',
+      text: d ? '#f2f2f2' : '#1d1d1f',
+      sub: d ? '#a1a1a6' : '#636366',
+      icon: d ? '#d8d8dc' : '#3a3a3c',
+      line: d ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)',
+      line2: d ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)',
+      ink: d ? '#ececec' : '#1d1d1f',
+      blue: d ? '#7aa2ff' : '#2554c7',
+      onBlue: d ? '#10162a' : '#ffffff',
+      red: d ? '#ff7a6b' : '#c93a2e',
+      orange: d ? '#ffa94d' : '#c26a12',
+      avatar: d ? '#3a3a3c' : '#e5e5ea',
+      penBody: d ? '#4a4a4e' : '#3a3a3c',
+      green: d ? '#5ad07a' : '#2f8f4e',
+      yellow: d ? '#f2c14e' : '#b8891a',
+      danger: d ? '#ff7a6b' : '#c0392b',
+      live: d ? '#bfbfbf' : '#949494',
+      switchOn: d ? '#ffffff' : '#1d1d1f'
+    };
+  }
+}
+</script>
+</body>
+</html>

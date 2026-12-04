@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Page, lasso selection</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1180px; height: 820px; position: relative; overflow: hidden; font-family: -apple-system, 'SF Pro Text', system-ui, sans-serif">
+  <dc-import name="Page" hint-size="1180px,820px"></dc-import>
+
+  <svg width="1180" height="820" viewBox="0 0 1180 820" fill="none" style="position: absolute; inset: 0" aria-hidden="true">
+    <path d="M478 652c-6-34 54-48 132-48s146 12 144 46-62 50-140 50-130-14-136-48z" stroke="#636366" stroke-width="1.4" stroke-dasharray="6 5" fill="rgba(0,0,0,0.03)"/>
+  </svg>
+
+  <div role="menu" aria-label="Selection" style="position: absolute; left: 616px; top: 538px; transform: translateX(-50%); display: flex; align-items: stretch; height: 46px; border-radius: 12px; background: #fcfcfc; border: 1px solid rgba(0,0,0,0.08); box-shadow: 0 8px 28px rgba(0,0,0,0.16); overflow: hidden; font-size: 15px; color: #1d1d1f; white-space: nowrap">
+    <button role="menuitem" style="all: unset; cursor: pointer; padding: 0 18px; display: flex; align-items: center">Copy</button>
+    <span style="width: 1px; background: rgba(0,0,0,0.08)"></span>
+    <button role="menuitem" style="all: unset; cursor: pointer; padding: 0 18px; display: flex; align-items: center">Duplicate</button>
+    <span style="width: 1px; background: rgba(0,0,0,0.08)"></span>
+    <button role="menuitem" style="all: unset; cursor: pointer; padding: 0 18px; display: flex; align-items: center; gap: 8px">
+      <span style="width: 14px; height: 14px; border-radius: 50%; background: #c93a2e"></span>
+      Colour
+    </button>
+    <span style="width: 1px; background: rgba(0,0,0,0.08)"></span>
+    <button role="menuitem" style="all: unset; cursor: pointer; padding: 0 18px; display: flex; align-items: center; color: #c0392b">Delete</button>
+  </div>
+
+  <p style="position: absolute; left: 0; right: 0; top: 716px; margin: 0; text-align: center; font-size: 13px; color: #636366">Drag inside the loop to move · tap outside to finish</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1180,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
