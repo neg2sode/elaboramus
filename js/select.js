@@ -1,0 +1,213 @@
+/* Elaboramus selection: the lasso, moving a selection, Add space, the
+   per-device clipboard, and Copy, Duplicate, Colour, Delete, Paste and Select
+   all. Every change goes through Elab.page.edit, so each one undoes and redoes
+   (see model.js applyPairs). */
+(function () {
+  'use strict';
+  const M = Elab.model, C = Elab.canvas, P = Elab.page;
+  const ui = () => Elab.ui;
+
+  const PAD = 14;                 // page units around a selection's rectangle
+  const DUP_OFFSET = 24;          // a duplicate lands this far down and right
+
+  let armed = null;               // 'lasso' | 'space': what the next drag does
+  let spaceAt = null;             // Insert space from the tap menu: the line's y
+  let sel = null;                 // { ids: Set, loop: [x, y, ...] }
+  let drag = null;                // { kind: 'lasso' | 'move' | 'space', ... }
+  let clip = [];                  // copied strokes, in memory only
+
+  // ---------- overlay ----------
+  function show() {
+    let o = null;
+    if (drag && drag.kind === 'space') o = { ids: drag.ids, dx: 0, dy: drag.dy, line: drag.y };
+    else if (armed === 'space' && spaceAt !== null) o = { line: spaceAt };
+    else if (sel || drag) {
+      o = {};
+      if (sel) { o.ids = sel.ids; o.loop = sel.loop; }
+      if (drag && drag.kind === 'move') { o.dx = drag.dx; o.dy = drag.dy; }
+      if (drag && drag.kind === 'lasso') o.lasso = drag.pts;
+    }
+    C.setOverlay(o);
+    ui().selectionChanged();
+  }
+
+  function bounds(strokes) {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const s of strokes) {
+      const bb = s.b || (s.b = M.bbox(s));
+      a = Math.min(a, bb[0]); b = Math.min(b, bb[1]); c = Math.max(c, bb[2]); d = Math.max(d, bb[3]);
+    }
+    return [a, b, c, d];
+  }
+  const rect = (bb, pad) => [bb[0] - pad, bb[1] - pad, bb[2] + pad, bb[1] - pad, bb[2] + pad, bb[3] + pad, bb[0] - pad, bb[3] + pad];
+  const shift = (loop, dx, dy) => loop.map((v, i) => v + (i % 2 ? dy : dx));
+
+  // ---------- pointers (from input.js) ----------
+  // Returns 'take' when this pointer now belongs to the selection, 'swallow'
+  // when it only ended the selection, or null to let it draw or scroll.
+  function down(q, endOutside) {
+    if (sel) {
+      if (M.inPolygon(q.x, q.y, sel.loop)) {
+        drag = { kind: 'move', x0: q.x, y0: q.y, dx: 0, dy: 0 };
+        show();
+        return 'take';
+      }
+      if (!endOutside) return null;
+      end();
+      return 'swallow';
+    }
+    if (armed === 'lasso') {
+      armed = null;
+      drag = { kind: 'lasso', pts: [q.x, q.y] };
+      show();
+      return 'take';
+    }
+    if (armed === 'space') {
+      const y = spaceAt !== null ? spaceAt : q.y;
+      armed = null; spaceAt = null;
+      const ids = new Set(P.strokes().filter(s => s.b[1] >= y).map(s => s.id));
+      drag = { kind: 'space', y, y0: q.y, dy: 0, ids };
+      show();
+      return 'take';
+    }
+    return null;
+  }
+
+  // A long-press in Apple Pencil only mode starts a lasso at once.
+  function longPress(q) {
+    if (sel || drag) return false;
+    end();
+    drag = { kind: 'lasso', pts: [q.x, q.y] };
+    show();
+    return true;
+  }
+
+  function move(q) {
+    if (!drag) return;
+    if (drag.kind === 'lasso') {
+      const p = drag.pts, n = p.length;
+      if (Math.hypot(q.x - p[n - 2], q.y - p[n - 1]) * C.scale() < 3) return;
+      p.push(q.x, q.y);
+    } else if (drag.kind === 'move') {
+      drag.dx = q.x - drag.x0; drag.dy = q.y - drag.y0;
+    } else if (drag.kind === 'space') {
+      drag.dy = Math.max(0, q.y - drag.y0);
+    }
+    show();
+  }
+
+  function up() {
+    const d = drag;
+    drag = null;
+    if (!d) return;
+    if (d.kind === 'lasso') {
+      const ids = M.lassoPick(P.strokes(), d.pts);
+      sel = ids.length ? { ids: new Set(ids), loop: d.pts } : null;
+    } else if (d.kind === 'move') {
+      const dx = Math.round(d.dx * 10) / 10, dy = Math.round(d.dy * 10) / 10;
+      if (Math.abs(dx) + Math.abs(dy) >= 0.2) {
+        P.edit(P.byIds(sel.ids).map(s => [s, M.translate(s, dx, dy)]));
+        sel.loop = shift(sel.loop, dx, dy);
+      }
+    } else if (d.kind === 'space') {
+      const dy = Math.round(d.dy * 10) / 10;
+      if (dy >= 1 && d.ids.size) P.edit(P.byIds(d.ids).map(s => [s, M.translate(s, 0, dy)]));
+    }
+    show();
+  }
+
+  function cancel() { drag = null; show(); }
+
+  // ---------- actions ----------
+  function arm(kind, y) {
+    end();
+    armed = kind;
+    spaceAt = kind === 'space' && typeof y === 'number' ? y : null;
+    show();
+  }
+
+  function end() {
+    armed = null; spaceAt = null;
+    if (!sel && !drag) { show(); return; }
+    sel = null; drag = null;
+    show();
+  }
+
+  function selectAll() {
+    end();
+    const all = P.strokes();
+    if (!all.length) return;
+    sel = { ids: new Set(all.map(s => s.id)), loop: rect(bounds(all), PAD) };
+    show();
+  }
+
+  function copy() {
+    if (!sel) return;
+    clip = P.byIds(sel.ids).map(s => ({ c: s.c, w: s.w, p: s.p.slice() }));
+  }
+
+  // New copies with new ids, moved by (dx, dy), become the selection.
+  function place(strokes, dx, dy, loop) {
+    const pairs = strokes.map(s => [null, M.translate({ id: P.newId(), c: s.c, w: s.w, p: s.p }, dx, dy)]);
+    P.edit(pairs);
+    sel = { ids: new Set(pairs.map(p => p[1].id)), loop };
+    show();
+  }
+
+  function duplicate() {
+    if (!sel) return;
+    const src = P.byIds(sel.ids);
+    if (src.length) place(src, DUP_OFFSET, DUP_OFFSET, shift(sel.loop, DUP_OFFSET, DUP_OFFSET));
+  }
+
+  // Paste at a page point (the tap), or in the middle of the view.
+  function paste(at) {
+    if (!clip.length) return;
+    end();
+    if (!at) { const { w, h } = C.size(); at = C.toPage(w / 2, h / 2); }
+    const bb = bounds(clip.map(s => ({ ...s, b: M.bbox(s) })));
+    const dx = Math.round((at.x - (bb[0] + bb[2]) / 2) * 10) / 10, dy = Math.round((at.y - (bb[1] + bb[3]) / 2) * 10) / 10;
+    place(clip, dx, dy, rect([bb[0] + dx, bb[1] + dy, bb[2] + dx, bb[3] + dy], PAD));
+  }
+
+  function recolor(c) {
+    if (!sel) return;
+    const pairs = P.byIds(sel.ids).filter(s => s.c !== c).map(s => [s, { id: s.id, c, w: s.w, p: s.p }]);
+    if (pairs.length) P.edit(pairs);
+  }
+
+  function remove() {
+    if (!sel) return;
+    const pairs = P.byIds(sel.ids).map(s => [s, null]);
+    end();
+    if (pairs.length) P.edit(pairs);
+  }
+
+  // Strokes can disappear under a selection (another tab erased them, an undo).
+  P.onChange(() => {
+    if (!sel) return;
+    for (const id of [...sel.ids]) if (!P.byIds([id]).length) sel.ids.delete(id);
+    if (!sel.ids.size) { sel = null; show(); }
+  });
+
+  // Where the selection menu goes: the loop's rectangle on screen, or null.
+  function screenRect() {
+    if (!sel || drag) return null;
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (let i = 0; i < sel.loop.length; i += 2) {
+      const p = C.toScreen(sel.loop[i], sel.loop[i + 1]);
+      a = Math.min(a, p.x); c = Math.max(c, p.x); b = Math.min(b, p.y); d = Math.max(d, p.y);
+    }
+    return { left: a, top: b, right: c, bottom: d };
+  }
+
+  window.Elab.select = {
+    down, move, up, cancel, longPress,
+    arm, end, selectAll, copy, duplicate, paste, recolor, remove,
+    has: () => !!sel,
+    busy: () => !!drag,
+    armed: () => armed,
+    canPaste: () => clip.length > 0,
+    screenRect,
+  };
+})();

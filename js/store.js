@@ -117,7 +117,8 @@
   // Delete a page with its strokes and tombstones.
   async function deletePage(id) {
     if (!db) return;
-    const tx = db.transaction(['pages', 'strokes', 'gone'], 'readwrite');
+    const tx = db.transaction(['pages', 'strokes', 'gone', 'kv'], 'readwrite');
+    tx.objectStore('kv').delete('undo:' + id);
     tx.objectStore('pages').delete(id);
     tx.objectStore('strokes').delete(range(id));
     tx.objectStore('gone').delete(range(id));

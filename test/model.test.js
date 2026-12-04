@@ -255,3 +255,52 @@ test('colour flipping: the default palette shows as designed in both modes', () 
   assert.notEqual(M.displayColor('#5a3a10ff', dark), '#5a3a10ff', 'dark brown flips on a dark page');
   assert.notEqual(M.displayColor('#c0c0c0ff', light), '#c0c0c0ff', 'light grey flips on a light page');
 });
+
+// ---------- milestone 4: edits as before/after pairs ----------
+const plain = sh => [...sh.strokes.values()].map(s => ({ id: s.id, c: s.c, w: s.w, p: s.p })).sort((a, b) => (a.id < b.id ? -1 : 1));
+
+test('edits: every action undoes and redoes cleanly', () => {
+  const sh = M.sheet(), clk = M.clock(0);
+  const a = { id: 'me:1', c: '#1d1d1fff', w: 2, p: [0, 0, 0.5, 10, 10, 0.5] };
+  const b = { id: 'me:2', c: '#2554c7ff', w: 2, p: [50, 50, 0.5] };
+  const run = pairs => {
+    const before = plain(sh);
+    M.applyPairs(sh, pairs, false, clk.next());
+    const after = plain(sh);
+    M.applyPairs(sh, pairs, true, clk.next());
+    assert.deepEqual(plain(sh), before, 'undo restores');
+    M.applyPairs(sh, pairs, false, clk.next());
+    assert.deepEqual(plain(sh), after, 'redo repeats');
+  };
+  run([[null, a], [null, b]]);                                            // draw / duplicate / paste
+  run([[a, M.translate(a, 30, -5)], [b, M.translate(b, 30, -5)]]);       // move
+  const moved = plain(sh);
+  run(moved.map(s => [s, { ...s, c: '#c93a2eff' }]));                   // recolor
+  run(plain(sh).map(s => [s, null]));                                    // delete
+  assert.equal(sh.strokes.size, 0);
+  M.applyPairs(sh, plain(sh).map(s => [s, null]), true, clk.next());     // nothing to undo: no-op
+});
+
+test('edits: concurrent moves of the same stroke settle the same on every device', () => {
+  const s0 = { id: 'x:1', t: 1, c: '#1d1d1fff', w: 2, p: [0, 0, 0.5] };
+  const A = M.sheet(), B = M.sheet();
+  M.put(A, { ...s0 }); M.put(B, { ...s0 });
+  const chA = M.change(), chB = M.change();
+  M.applyPairs(A, [[s0, M.translate(s0, 10, 0)]], false, 5, chA);       // A moves right
+  M.applyPairs(B, [[s0, M.translate(s0, 0, 40)]], false, 6, chB);       // B moves down, later t
+  for (const op of chB.ops) if (op.k === 'put') M.put(A, { ...op.s });
+  for (const op of chA.ops) if (op.k === 'put') M.put(B, { ...op.s });
+  assert.deepEqual(A.strokes.get('x:1'), B.strokes.get('x:1'));
+  assert.deepEqual(A.strokes.get('x:1').p, [0, 40, 0.5]);
+});
+
+test('lasso: picks strokes with at least half their points inside', () => {
+  const sq = [0, 0, 100, 0, 100, 100, 0, 100];
+  assert.ok(M.inPolygon(50, 50, sq));
+  assert.ok(!M.inPolygon(150, 50, sq));
+  const inside = { id: 'a', w: 1, p: [10, 10, .5, 90, 90, .5] };
+  const half = { id: 'b', w: 1, p: [50, 50, .5, 150, 50, .5] };
+  const out = { id: 'c', w: 1, p: [120, 10, .5, 190, 90, .5, 90, 50, .5] };
+  assert.deepEqual(M.lassoPick([inside, half, out], sq), ['a', 'b']);
+  assert.deepEqual(M.lassoPick([inside], [0, 0, 10, 10]), []);
+});

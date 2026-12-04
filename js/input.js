@@ -5,8 +5,12 @@
    one-finger drag        draws                  scrolls (with momentum)
    two-finger drag/pinch  scrolls and zooms      scrolls and zooms
    two-finger tap         undo                   undo
-   one-finger tap         draws a dot            finger tap menu (milestone 4)
-   long-press, then drag  draws                  lasso (milestone 4)
+   one-finger tap         draws a dot            finger tap menu
+   long-press, then drag  draws                  lasso
+
+   With a selection, a drag that starts inside the loop moves it; a tap
+   outside ends it. After Select or Add space, the next drag is a lasso or
+   adds space (select.js).
 
    Touches are ignored while the Pencil is down, and a finger stroke that a
    Pencil interrupts is dropped (palm rejection). Also trackpad pinch,
@@ -16,6 +20,7 @@
   const C = Elab.canvas;
   const P = () => Elab.page;
   const U = () => Elab.ui;
+  const X = () => Elab.select;
 
   const TAP_MS = 300, TAP_MOVE = 10, LONG_MS = 500;
   const DROP_MS = 180, DROP_MOVE = 18;     // a finger stroke this young becomes a two-finger gesture
@@ -29,6 +34,7 @@
   let samples = [];                   // recent scroll positions, for momentum
   let fling = 0;
   let tg = null;                      // Safari trackpad pinch
+  let claimId = null;                 // pointer handed to the selection (lasso, move, space)
 
   function init(scroller) {
     sc = scroller;
@@ -65,6 +71,9 @@
       touches.clear(); g = null; tap = null; clearTimeout(longT);
     }
     stopFling();
+    const k = X().down(pagePoint(e), true);
+    if (k === 'take') { claimId = e.pointerId; capture(e); return; }
+    if (k === 'swallow') return;
     startDraw(e);
   }
 
@@ -77,7 +86,15 @@
 
   function touchDown(e) {
     if (drawId !== null && drawType !== 'touch') return;       // a palm while the Pencil draws
+    if (claimId !== null) return;                             // a selection gesture is under way
     stopFling();
+    if (!touches.size && drawId === null) {
+      // In Finger mode a touch outside a selection ends it; in Apple Pencil
+      // only mode fingers still scroll, and a tap outside ends it.
+      const k = X().down(pagePoint(e), fingerDraws());
+      if (k === 'take') { claimId = e.pointerId; capture(e); return; }
+      if (k === 'swallow') return;
+    }
     const t = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY };
 
     if (drawType === 'touch' && drawId !== null) {
@@ -107,7 +124,14 @@
         return;
       }
       clearTimeout(longT);
-      longT = setTimeout(() => { if (tap && tap.n === 1 && !tap.moved) U().longPress && U().longPress(t.x, t.y); }, LONG_MS);
+      const id = e.pointerId;
+      longT = setTimeout(() => {
+        if (!tap || tap.n !== 1 || tap.moved || !touches.has(id)) return;
+        if (X().longPress(C.toPage(t.x, t.y))) {
+          touches.delete(id); g = null; tap = null; samples = [];
+          claimId = id;
+        }
+      }, LONG_MS);
     } else if (tap) {
       tap.n = Math.max(tap.n, touches.size);
       clearTimeout(longT);
@@ -116,6 +140,7 @@
   }
 
   function move(e) {
+    if (e.pointerId === claimId) { e.preventDefault(); X().move(pagePoint(e)); return; }
     const t = touches.get(e.pointerId);
     if (t) {
       t.x = e.clientX; t.y = e.clientY;
@@ -134,6 +159,11 @@
   }
 
   function up(e) {
+    if (e.pointerId === claimId) {
+      claimId = null;
+      if (e.type === 'pointercancel') X().cancel(); else X().up();
+      return;
+    }
     if (e.pointerId === drawId) {
       drawId = null; drawType = '';
       touches.delete(e.pointerId);
@@ -149,8 +179,8 @@
     g = null;
     const tp = tap; tap = null;
     const quick = tp && !tp.moved && !pinched && performance.now() - tp.t0 < TAP_MS && e.type !== 'pointercancel';
-    if (quick && tp.n === 2) { P().undo(); U().undoHintSeen && U().undoHintSeen(); return; }
-    if (quick && tp.n === 1) { U().fingerTap && U().fingerTap(e.clientX, e.clientY); return; }
+    if (quick && tp.n === 2) { U().undo(); U().undoHintSeen(); return; }
+    if (quick && tp.n === 1) { U().fingerTap(e.clientX, e.clientY); return; }
     if (!pinched) startFling();
   }
 
@@ -243,8 +273,15 @@
     if ((tag === 'INPUT' && t.type !== 'checkbox' && t.type !== 'range' && t.type !== 'color') || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
     if (!P().current()) return;                       // Home: no page shortcuts
     const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
-    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? P().redo() : P().undo(); }
-    else if (mod && k === 'y') { e.preventDefault(); P().redo(); }
+    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? U().redo() : U().undo(); }
+    else if (mod && k === 'y') { e.preventDefault(); U().redo(); }
+    else if (mod && k === 'a') { e.preventDefault(); X().selectAll(); }
+    else if (mod && k === 'c') { if (X().has()) { e.preventDefault(); X().copy(); } }
+    else if (mod && k === 'x') { if (X().has()) { e.preventDefault(); X().copy(); X().remove(); } }
+    else if (mod && k === 'v') { e.preventDefault(); X().paste(); }
+    else if (mod && k === 'd') { if (X().has()) { e.preventDefault(); X().duplicate(); } }
+    else if ((k === 'backspace' || k === 'delete') && X().has()) { e.preventDefault(); X().remove(); }
+    else if (k === 'escape' && (X().has() || X().armed())) X().end();
     else if (mod && (k === '=' || k === '+')) { e.preventDefault(); zoomCentre(1.25); }
     else if (mod && k === '-') { e.preventDefault(); zoomCentre(0.8); }
     else if (mod && k === '0') { e.preventDefault(); zoomCentre(0); }

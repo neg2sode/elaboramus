@@ -32,6 +32,7 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `js/store.js` | IndexedDB: pages, strokes, tombstones, `kv`; `BroadcastChannel` between tabs; persist and migration from Paper |
 | `js/canvas.js` | Drawing and rendering (from Paper's code): page units and scaling, live strokes, thumbnails |
 | `js/page.js` | The open page: its sheet, the `t` clock, undo and redo, turning gestures into operations that are shown and saved |
+| `js/select.js` | Lasso, moving a selection, Add space, the clipboard, and Copy, Duplicate, Colour, Delete, Paste, Select all |
 | `js/files.js` | Export (PNG, PDF with one image per A4 page, `.elaboramus.json`) and Import; the PDF writer runs in Node for tests |
 | `js/input.js` | Pointer and touch handling: finger vs Pencil modes, gestures, eraser, lasso, keyboard shortcuts |
 | `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#join=`) |
@@ -107,7 +108,7 @@ These were decided on purpose; keep them unless the owner changes them:
 - Three toolbar buttons: Page menu, Pen, Eraser. Settings open on a second tap of the selected item.
 - Finger drawing is the default everywhere; the choice is saved per device.
 - A pen is colour, width and pressure on or off. No pen types and no pencil texture.
-- At most 3 pens, 6 colour slots and 4 devices per page.
+- Exactly 3 pens, 6 colour slots, and at most 4 devices per page.
 - No server of our own. The relay carries only encrypted handshakes and must stay swappable; QR pairing stays as the fallback.
 - No frameworks or runtime npm packages.
 

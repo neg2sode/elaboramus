@@ -4,7 +4,7 @@
    start-up. */
 (function () {
   'use strict';
-  const M = Elab.model, S = Elab.store, C = Elab.canvas, P = Elab.page, I = Elab.input, F = Elab.files;
+  const M = Elab.model, S = Elab.store, C = Elab.canvas, P = Elab.page, I = Elab.input, F = Elab.files, X = Elab.select;
   const $ = id => document.getElementById(id);
 
   // Width presets in page units, and their dots in the panel (CSS px).
@@ -14,16 +14,18 @@
     { name: 'Bold', w: 4.5, dot: 13 },
     { name: 'Broad', w: 9, dot: 20 },
   ];
-  const W_MIN = 0.8, W_MAX = 14, MAX_PENS = 3;
+  const W_MIN = 0.8, W_MAX = 14, PENS = 3;
+  // Always three pens (owner's decision): a pen is a colour, a width and pressure on or off.
   const defaultPens = () => [
     { c: '#1d1d1fff', w: 2.2, pr: true },            // Pen 1: ink, medium, pressure on
     { c: '#c26a128c', w: 9, pr: false },             // Pen 2: orange at 55%, broad, pressure off
+    { c: '#2554c7ff', w: 1.2, pr: true },            // Pen 3: blue, fine, pressure on
   ];
   const defaultSlots = () => ['#1d1d1fff', '#2554c7ff', '#2f8f4eff', '#b8891aff', '#c93a2eff', '#c26a128c'];
 
   let tool = 'pen', pens = defaultPens(), penIx = 0, slots = defaultSlots();
   let inputMode = 'finger', pencilPrompted = false, undoHinted = false, client = '';
-  let fineOpen = false, removing = -1;
+  let fineOpen = false;
   const pen = () => pens[penIx] || pens[0];
   const atHome = () => document.body.classList.contains('at-home');
 
@@ -62,7 +64,7 @@
   const panelOpen = () => !$('panel-wrap').hidden;
   function openPanel() {
     closeMenu();
-    fineOpen = false; removing = -1;
+    fineOpen = false;
     renderPanel();
     $('panel-wrap').hidden = false;
     $('pen').setAttribute('aria-expanded', 'true');
@@ -70,7 +72,6 @@
   function closePanel() {
     $('panel-wrap').hidden = true;
     $('pen').setAttribute('aria-expanded', 'false');
-    removing = -1;
   }
 
   const near = (a, b) => Math.abs(a - b) < 0.01;
@@ -148,8 +149,8 @@
       return b;
     }));
 
-    // Pens: tap to choose, long-press to remove, dashed slot to add.
-    const kids = pens.map((pp, i) => {
+    // Pens: tap to choose.
+    $('pens').replaceChildren(...pens.map((pp, i) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'pen';
@@ -157,45 +158,9 @@
       b.setAttribute('aria-checked', i === penIx);
       b.setAttribute('aria-label', 'Pen ' + (i + 1) + ', pressure ' + (pp.pr ? 'on' : 'off'));
       b.innerHTML = penSvg(pp);
-      let t = 0, long = false;
-      b.addEventListener('pointerdown', () => {
-        long = false;
-        clearTimeout(t);
-        if (pens.length > 1) t = setTimeout(() => { long = true; removing = i; renderPanel(); }, 500);
-      });
-      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => clearTimeout(t));
-      b.addEventListener('click', e => {
-        if (long) { e.preventDefault(); return; }
-        removing = -1;
-        selectPen(i);
-      });
-      if (i === removing) {
-        const r = document.createElement('button');
-        r.type = 'button';
-        r.className = 'remove';
-        r.textContent = 'Remove';
-        r.setAttribute('aria-label', 'Remove pen ' + (i + 1));
-        r.addEventListener('click', e => { e.stopPropagation(); removePen(i); });
-        const wrap = document.createElement('div');
-        wrap.style.position = 'relative';
-        wrap.append(b, r);
-        return wrap;
-      }
+      b.addEventListener('click', () => selectPen(i));
       return b;
-    });
-    if (pens.length < MAX_PENS) {
-      const add = document.createElement('button');
-      add.type = 'button';
-      add.className = 'add';
-      add.setAttribute('aria-label', 'Add a pen');
-      add.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-      add.addEventListener('click', () => {
-        pens.push({ ...pen() });
-        selectPen(pens.length - 1);
-      });
-      kids.push(add);
-    }
-    $('pens').replaceChildren(...kids);
+    }));
 
     // Draw with
     for (const b of document.querySelectorAll('#drawwith button')) b.setAttribute('aria-checked', b.dataset.m === inputMode);
@@ -218,19 +183,72 @@
     if (done) { S.kvSet('slots', slots); savePens(); }
   }
 
-  function removePen(i) {
-    if (pens.length < 2) return;
-    pens.splice(i, 1);
-    if (penIx >= pens.length || penIx > i) penIx = Math.max(0, penIx - 1);
-    removing = -1;
-    savePens(); refresh(); renderPanel();
-  }
-
   function setInputMode(m) {
     inputMode = m === 'pencil' ? 'pencil' : 'finger';
     saveKv('input', inputMode);
     if (panelOpen()) renderPanel();
   }
+
+  // ---------- selection menu and finger tap menu ----------
+  let colsOpen = false, tapAt = null;
+  const clampX = (x, w) => Math.min(Math.max(x, w / 2 + 12), C.size().w - w / 2 - 12);
+
+  // The selection menu sits above the loop (below it when there's no room).
+  function placeSelMenu() {
+    const r = atHome() ? null : X.screenRect();
+    const menu = $('sel-menu'), cols = $('sel-colours');
+    if (!r) { menu.hidden = cols.hidden = true; colsOpen = false; return; }
+    const el = colsOpen ? cols : menu;
+    (colsOpen ? menu : cols).hidden = true;
+    el.hidden = false;
+    $('sel-swatch').style.background = C.show(pen().c);
+    const w = el.offsetWidth, H = C.size().h, top = 76;
+    let y = r.top - 46 - 14;
+    if (y < top) y = r.bottom + 14;
+    if (y + 46 > H - 12) y = Math.max(top, Math.min(H - 58, r.top + 12));
+    el.style.left = clampX((r.left + r.right) / 2, w) + 'px';
+    el.style.top = y + 'px';
+  }
+  function openColours() {
+    $('sel-colours').replaceChildren(...slots.map((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.setAttribute('aria-label', 'Colour ' + (i + 1));
+      b.innerHTML = `<span class="swatch" style="background:${C.show(c)}"></span>`;
+      b.addEventListener('click', () => { X.recolor(slots[i]); colsOpen = false; placeSelMenu(); });
+      return b;
+    }));
+    colsOpen = true;
+    placeSelMenu();
+  }
+
+  const tapOpen = () => !$('tap-menu').hidden;
+  function openTapMenu(x, y) {
+    tapAt = C.toPage(x, y);
+    const ring = $('tap-ring'), m = $('tap-menu');
+    ring.style.left = x - 22 + 'px'; ring.style.top = y - 22 + 'px';
+    ring.hidden = false;
+    m.querySelector('[data-a=paste]').disabled = !X.canPaste();
+    m.hidden = false;
+    let top = y - 22 - 14 - 46;
+    if (top < 76) top = y + 22 + 14;
+    m.style.left = clampX(x, m.offsetWidth) + 'px';
+    m.style.top = top + 'px';
+  }
+  function closeTapMenu() { $('tap-menu').hidden = true; $('tap-ring').hidden = true; }
+
+  // A one-finger tap in Apple Pencil only mode: end a selection, or open the menu.
+  function fingerTap(x, y) {
+    if (X.has() || X.armed()) { X.end(); return; }
+    openTapMenu(x, y);
+  }
+
+  function armLasso() { X.arm('lasso'); toast('Draw a loop to select'); }
+  function armSpace(y) { X.arm('space', y); toast('Drag down to add space'); }
+
+  const undo = () => { X.end(); P.undo(); };
+  const redo = () => { X.end(); P.redo(); };
 
   // ---------- first-use prompts ----------
   function pencilSeen() {
@@ -262,8 +280,8 @@
     sys.tabIndex = -1;
     document.body.append(sys);
     sys.addEventListener('beforeinput', e => {
-      if (e.inputType === 'historyUndo') { e.preventDefault(); P.undo(); }
-      else if (e.inputType === 'historyRedo') { e.preventDefault(); P.redo(); }
+      if (e.inputType === 'historyUndo') { e.preventDefault(); undo(); }
+      else if (e.inputType === 'historyRedo') { e.preventDefault(); redo(); }
     });
     const keep = () => { if (!atHome() && document.activeElement !== sys && !document.activeElement.matches('input, textarea')) sys.focus({ preventScroll: true }); };
     document.addEventListener('pointerup', keep);
@@ -381,6 +399,8 @@
     if (cur && cur.id === want) { showPage(); return; }
     closeMenu();
     closePanel();
+    closeTapMenu();
+    X.end();
     if (cur) await P.close();
     if (want) {
       const rec = await S.getPage(want);
@@ -407,6 +427,7 @@
   const menuOpen = () => !$('menu').hidden;
   function openMenu() {
     closePanel();
+    $('m-paste').disabled = !X.canPaste();
     $('menu').hidden = false;
     $('menu-btn').setAttribute('aria-expanded', 'true');
     $('menu-btn').classList.add('on');
@@ -480,13 +501,30 @@
     for (const b of document.querySelectorAll('#drawwith button')) tap(b, () => setInputMode(b.dataset.m));
     tap($('prompt-yes'), () => { $('prompt').hidden = true; setInputMode('pencil'); toast('Apple Pencil draws; fingers scroll. Change it in the pen settings.'); });
     tap($('prompt-no'), () => { $('prompt').hidden = true; });
-    $('panel').addEventListener('click', e => {
-      if (removing >= 0 && !e.target.closest('.remove')) { removing = -1; renderPanel(); }
-    });
 
     // Page menu
     tap($('menu-btn'), () => (menuOpen() ? closeMenu() : openMenu()));
     tap($('m-rename'), startRename);
+    tap($('m-select'), () => { closeMenu(); armLasso(); });
+    tap($('m-paste'), () => { closeMenu(); X.paste(); });
+    tap($('m-space'), () => { closeMenu(); armSpace(); });
+    for (const b of document.querySelectorAll('#sel-menu button')) tap(b, () => {
+      const a = b.dataset.a;
+      if (a === 'copy') { X.copy(); toast('Copied'); }
+      else if (a === 'duplicate') X.duplicate();
+      else if (a === 'colour') openColours();
+      else if (a === 'delete') X.remove();
+    });
+    for (const b of document.querySelectorAll('#tap-menu button')) tap(b, () => {
+      const a = b.dataset.a, at = tapAt;
+      closeTapMenu();
+      if (a === 'select') armLasso();
+      else if (a === 'all') X.selectAll();
+      else if (a === 'paste') X.paste(at);
+      else if (a === 'space') armSpace(at.y);
+    });
+    C.onRender(placeSelMenu);
+    $('scroller').addEventListener('scroll', () => { if (tapOpen()) closeTapMenu(); }, { passive: true });
     tap($('m-export'), () => {
       const row = $('export-row');
       row.hidden = !row.hidden;
@@ -506,12 +544,15 @@
       let closed = false;
       if (menuOpen() && !$('menu').contains(t) && !$('menu-btn').contains(t)) { closeMenu(); closed = true; }
       if (panelOpen() && !$('panel-wrap').contains(t) && !$('pen').contains(t)) { closePanel(); closed = true; }
+      if (tapOpen() && !$('tap-menu').contains(t)) { closeTapMenu(); closed = true; }
+      if (colsOpen && !$('sel-colours').contains(t)) { colsOpen = false; placeSelMenu(); }
       if (closed && $('scroller').contains(t)) { e.preventDefault(); e.stopPropagation(); }
     }, true);
     addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       if (menuOpen()) closeMenu();
       if (panelOpen()) closePanel();
+      if (tapOpen()) closeTapMenu();
     });
 
     // Home
@@ -565,7 +606,10 @@
   // Pens, colour slots and Draw with are per device, shared by its tabs.
   async function loadSettings() {
     const ps = await S.kvGet('pens');
-    if (Array.isArray(ps) && ps.length) pens = ps.slice(0, MAX_PENS).map(p => ({ c: M.toHex8(p.c), w: Number(p.w) || 2.2, pr: p.pr !== false }));
+    if (Array.isArray(ps) && ps.length) {
+      const d = defaultPens();
+      pens = d.map((def, i) => (ps[i] ? { c: M.toHex8(ps[i].c), w: Number(ps[i].w) || def.w, pr: ps[i].pr !== false } : def));
+    }
     const ix = await S.kvGet('pen');
     penIx = Number.isInteger(ix) && pens[ix] ? ix : 0;
     const sl = await S.kvGet('slots');
@@ -578,7 +622,7 @@
   }
 
   async function boot() {
-    C.init($('c'), $('scroller'), $('space'));
+    C.init($('c'), $('live'), $('scroller'), $('space'));
     I.init($('scroller'));
     wire();
     refresh();
@@ -595,8 +639,8 @@
 
   window.Elab.ui = {
     tool: () => tool, pen, setTool, selectPen, refresh, dim, toast,
-    inputMode: () => inputMode, pencilSeen,
-    fingerTap() {}, longPress() {},          // the finger tap menu and lasso arrive in milestone 4
+    inputMode: () => inputMode, pencilSeen, fingerTap, undo, redo,
+    selectionChanged: placeSelMenu,
     undoHintSeen() { if (!undoHinted) { undoHinted = true; S.kvSet('undoHinted', true); } },
   };
   boot();

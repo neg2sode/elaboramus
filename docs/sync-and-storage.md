@@ -74,10 +74,10 @@ Every message is one JSON object with a `type` and the `page` id, under 16 KB. L
 | `end` | `id`, `t`, `p` (all points, rounded) | The pen lifts; the stroke is committed |
 | `erase` | `ids`, `t` | An eraser gesture ends, an undo removes strokes, or a selection is deleted |
 | `restore` | `strokes`, `t` | An undo brings strokes back, or a redo re-adds a stroke |
-| `move` | `ids`, `dx`, `dy`, `t` | A selection is dropped after dragging |
-| `recolor` | `ids`, `c`, `t` | Colour is chosen for a selection |
+| `move` | `strokes` (the moved strokes, whole), `t` | A selection is dropped after dragging, or space is added |
+| `recolor` | `strokes` (the recoloured strokes, whole), `t` | Colour is chosen for a selection |
 
-Duplicate and Paste send the copied strokes in one `restore` message. The copies get new ids, so every device treats them as new strokes.
+`move` and `recolor` carry the resulting strokes rather than an offset or a colour alone (changed in milestone 4): with last-writer-wins per stroke, offsets from two devices moving the same stroke at once would leave them with different pages, while whole strokes settle on the newest. Duplicate and Paste send the copied strokes in one `restore` message. The copies get new ids, so every device treats them as new strokes.
 
 **Live strokes.** Each device keeps a `live` map of other people's strokes still being drawn and draws them after the committed strokes, with the person's name tag at the last point. `end` replaces the live copy with the rounded points, so every device holds identical numbers.
 
@@ -93,12 +93,12 @@ Each device undoes only its own actions; other people's actions never enter its 
 | --- | --- | --- | --- |
 | Draw a stroke | `begin`, `pts`, `end` | `erase` of it | `restore` of it |
 | Erase (anyone's strokes) | `erase` of the strokes hit | `restore` of them | `erase` again |
-| Move a selection | `move` with `dx`, `dy` | `move` with `−dx`, `−dy` | `move` again |
+| Move a selection | `move` with the moved strokes | `move` with the strokes as they were | `move` again |
 | Recolor a selection | `recolor` with the new colour | `recolor` back, per stroke | `recolor` again |
 | Delete a selection | `erase` of the selection | `restore` of them | `erase` again |
 | Duplicate or paste | `restore` of the copies | `erase` of the copies | `restore` again |
 
-- **Undo entries keep ids and copies** of the strokes they touch, so `restore` can resend strokes that already left the page.
+- **Undo entries keep ids and copies** of the strokes they touch, as before/after pairs, so `restore` can resend strokes that already left the page. They are saved per page in `kv` under `undo:<page id>` (the last 200), so undo and redo survive a reload.
 - **Every undo and redo carries a new `t`**, so it settles the same way on every device even when someone else changed the same stroke meanwhile.
 - **The clipboard is per device**, in memory: Copy keeps the selected strokes; Paste places them at the tap point (or the visible centre).
 - **Clear page** is not in the design; Select all + Delete covers it and is undoable.
@@ -112,7 +112,7 @@ Every operation is saved to IndexedDB as it happens, one small record per stroke
 | `pages` | page id | The page record, plus the view (`x`, `y` in page units and `zoom`) and a small thumbnail (a PNG Blob, drawn when leaving the page) |
 | `strokes` | `[page id, stroke id]` | One stroke: `t`, `c`, `w`, `p` |
 | `gone` | `[page id, stroke id]` | A tombstone's `t` |
-| `kv` | name | `pens` (up to 3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `pencilPrompted`, `lastPage` |
+| `kv` | name | `pens` (3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `pencilPrompted`, `lastPage` |
 
 Database name `elaboramus`, version 1. `localStorage` holds only `elab.client`.
 

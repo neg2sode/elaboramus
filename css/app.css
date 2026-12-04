@@ -46,7 +46,8 @@ html, body {
 }
 
 /* ---------- the page ---------- */
-#c { position: fixed; left: 0; top: 0; display: block; }
+#c, #live { position: fixed; left: 0; top: 0; display: block; }
+#live { pointer-events: none; }
 #scroller {
   position: fixed; inset: 0; overflow-y: auto; overflow-x: hidden;
   touch-action: none; overscroll-behavior: none; scrollbar-width: thin;
@@ -82,7 +83,8 @@ html, body {
   background: var(--sunken); color: var(--text); touch-action: pan-y; overscroll-behavior: contain;
 }
 body:not(.at-home) #home { display: none; }
-body.at-home #c, body.at-home #scroller, body.at-home #bar, body.at-home #menu, body.at-home #panel-wrap { display: none; }
+body.at-home #c, body.at-home #live, body.at-home #scroller, body.at-home #bar, body.at-home #menu, body.at-home #panel-wrap,
+body.at-home .pill-menu, body.at-home #tap-ring { display: none; }
 
 .home-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 32px; }
 .home-title h1 { margin: 0; font-size: 28px; font-weight: 650; letter-spacing: -.02em; }
@@ -142,7 +144,7 @@ body.at-home #c, body.at-home #scroller, body.at-home #bar, body.at-home #menu, 
 }
 .menu-title .sub { font-size: 13px; color: var(--sub); }
 .menu-list { display: flex; flex-direction: column; padding-top: 6px; border-top: 1px solid var(--line); }
-.menu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 0 6px; }
+.menu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 4px 0 8px; }
 .menu-grid[hidden] { display: none; }
 .menu-grid button {
   all: unset; cursor: pointer; height: 44px; border-radius: 10px; background: var(--page); display: grid; place-items: center;
@@ -217,19 +219,6 @@ body.at-home #c, body.at-home #scroller, body.at-home #bar, body.at-home #menu, 
 #pens .pen { all: unset; cursor: pointer; position: relative; width: 40px; display: block; margin-bottom: -22px; transition: margin .15s; -webkit-touch-callout: none; }
 #pens .pen[aria-checked="true"] { margin-bottom: -2px; }
 #pens .pen svg { display: block; }
-#pens .add {
-  all: unset; cursor: pointer; box-sizing: border-box; width: 40px; height: 98px; margin-bottom: -2px;
-  border: 1.5px dashed var(--line2); border-bottom: none; border-radius: 10px 10px 0 0;
-  display: grid; place-items: center; color: var(--sub);
-}
-#pens .add svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-#pens .remove {
-  all: unset; cursor: pointer; position: absolute; right: 0; top: 30px;
-  height: 32px; padding: 0 10px; border-radius: 16px; white-space: nowrap; z-index: 1;
-  background: var(--raised); border: 1px solid var(--line2); color: var(--danger); font-size: 13px; font-weight: 600;
-  display: flex; align-items: center; box-shadow: var(--shadow-bar);
-}
-
 .panel-foot {
   display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 24px 12px;
   border-top: 1px solid var(--line); background: var(--page);
@@ -242,7 +231,6 @@ body.at-home #c, body.at-home #scroller, body.at-home #bar, body.at-home #menu, 
 }
 #drawwith button[aria-checked="true"] { background: var(--text); color: var(--raised); font-weight: 600; }
 #foot-hint { margin-left: auto; font-size: 12px; color: var(--sub); }
-.panel-hint { margin: 10px 12px 0; font-size: 12px; color: var(--sub); text-align: right; }
 
 /* ---------- Apple Pencil prompt ---------- */
 #prompt {
@@ -256,3 +244,31 @@ body.at-home #c, body.at-home #scroller, body.at-home #bar, body.at-home #menu, 
 
 /* ---------- system undo workaround (behind ?sysundo) ---------- */
 #sysundo { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; pointer-events: none; }
+
+.menu-grid button:disabled { opacity: .35; cursor: default; }
+
+/* ---------- selection and finger tap menus ---------- */
+.pill-menu {
+  position: fixed; z-index: 4; left: 0; top: 0; transform: translateX(-50%);
+  display: flex; align-items: stretch; height: 46px; border-radius: 12px; overflow: hidden;
+  background: var(--raised); border: 1px solid var(--line); box-shadow: 0 8px 28px rgba(0, 0, 0, .16);
+  font-size: 15px; color: var(--text); white-space: nowrap;
+}
+.pill-menu[hidden] { display: none; }
+.pill-menu button {
+  all: unset; cursor: pointer; box-sizing: border-box; min-width: 44px; padding: 0 18px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 500;
+}
+.pill-menu button + button { border-left: 1px solid var(--line); }
+.pill-menu button:hover, .pill-menu button:focus-visible { background: var(--page); }
+.pill-menu button:disabled { opacity: .35; cursor: default; background: none; }
+.pill-menu .danger { color: var(--danger); }
+.pill-menu svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.pill-menu .swatch { width: 14px; height: 14px; border-radius: 50%; }
+#sel-colours button { padding: 0 12px; }
+#sel-colours .swatch { width: 22px; height: 22px; }
+#tap-ring {
+  position: fixed; z-index: 4; width: 44px; height: 44px; border-radius: 50%; box-sizing: border-box;
+  background: var(--line); border: 1.5px solid var(--line2); pointer-events: none;
+}
+#tap-ring[hidden] { display: none; }

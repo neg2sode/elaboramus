@@ -150,6 +150,57 @@
     return t;
   }
 
+  // ---------- editing: before/after pairs ----------
+  // Every edit is a list of pairs [before, after] of clean strokes:
+  // [null, s] adds s, [s, null] removes s, [s, s2] changes s into s2 (move,
+  // recolor). Doing or redoing applies the `after` side, undoing the `before`
+  // side, each with one new t. Changes carry whole strokes rather than offsets,
+  // so concurrent edits settle the same way on every device (newest t wins).
+  function applyPairs(sh, pairs, undo, t, ch) {
+    const list = undo ? pairs.slice().reverse() : pairs;
+    const erased = [];
+    for (const [before, after] of list) {
+      const target = undo ? before : after, other = undo ? after : before;
+      if (target) put(sh, { id: target.id, t, c: target.c, w: target.w, p: target.p }, ch);
+      else if (other) erased.push(other.id);
+    }
+    if (erased.length) erase(sh, erased, t, ch);
+  }
+
+  function translate(s, dx, dy) {
+    const p = s.p.slice();
+    for (let i = 0; i < p.length; i += 3) { p[i] = Math.round((p[i] + dx) * 10) / 10; p[i + 1] = Math.round((p[i + 1] + dy) * 10) / 10; }
+    return { id: s.id, c: s.c, w: s.w, p };
+  }
+
+  // Point in polygon (flat [x, y, x, y, ...]), even-odd rule.
+  function inPolygon(x, y, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+      const xi = poly[i], yi = poly[i + 1], xj = poly[j], yj = poly[j + 1];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  // Strokes a lasso takes: at least half of their points inside the loop.
+  function lassoPick(strokes, poly) {
+    if (poly.length < 6) return [];
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (let i = 0; i < poly.length; i += 2) {
+      a = Math.min(a, poly[i]); c = Math.max(c, poly[i]);
+      b = Math.min(b, poly[i + 1]); d = Math.max(d, poly[i + 1]);
+    }
+    const out = [];
+    for (const s of strokes) {
+      const bb = s.b || bbox(s);
+      if (bb[2] < a || bb[0] > c || bb[3] < b || bb[1] > d) continue;
+      let n = 0, k = 0;
+      for (let i = 0; i < s.p.length; i += 3, k++) if (inPolygon(s.p[i], s.p[i + 1], poly)) n++;
+      if (n * 2 >= k) out.push(s.id);
+    }
+    return out;
+  }
+
   // ---------- colours ----------
   function toHex8(c) {
     if (typeof c !== 'string') return '#000000ff';
@@ -344,7 +395,7 @@
     exportPage, parseExport,
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, bbox, hits,
-    sheet, change, put, erase, merge, maxT,
+    sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,
   };

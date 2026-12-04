@@ -11,7 +11,7 @@ The name is Latin for "we work it out".
 **Design rules**
 
 1. **The ink is the only colour.** Everything around the drawing is greyscale: toolbars, panels, selection, status, avatars. Selected and "on" states are shown by lightness alone (brighter white in dark mode, near-black in light mode), never by a hue.
-2. **Red is the one exception**, used only for destructive actions: Remove pen, Delete selection, Delete page, Leave session.
+2. **Red is the one exception**, used only for destructive actions: Delete selection, Delete page, Leave session.
 3. **Nothing distracts from the drawing.** No notification badges or counts; status is a quiet grey dot. The page background is a flat colour with no ruling, grid or dots.
 4. **Fewer buttons.** The drawing toolbar has three buttons. Settings sit behind a second tap on the thing already selected ("tap to choose, tap again to adjust").
 5. **Follow the system.** Light and dark follow the device setting. Native controls are used where Safari offers them: the iOS colour picker, switches, sliders.
@@ -70,8 +70,8 @@ The toolbar dims to 35% opacity while drawing, as in Paper today.
 
 - **Width and pressure:** four width presets (fine, medium, bold, broad). Tap the selected preset again for a slider to fine-tune. A Pressure switch below.
 - **Colours:** a 3 × 2 grid of colour slots. The selected slot has a ring and a small pencil badge.
-- **Pens:** up to 3, drawn as pen shapes; the selected one is raised. A dashed slot adds a pen; a long press removes one.
-- **Footer:** "Draw with: Finger | Apple Pencil only", and a hint: "Tap the selected width or colour again to adjust it · long-press a pen to remove it".
+- **Pens:** always 3, drawn as pen shapes (a pointed nib when pressure is on, a flat tip when off); the selected one is raised.
+- **Footer:** "Draw with: Finger | Apple Pencil only". No standing hint text anywhere: controls explain themselves, and any hint is one-time or a short toast.
 
 **Page menu:**
 
@@ -93,7 +93,7 @@ A pen is only a colour, a width and pressure on or off. There are no pen types: 
 
 | Setting | Values | Default |
 | --- | --- | --- |
-| Pens | 1 to 3 | Pen 1: ink, medium, pressure on. Pen 2: orange at 55% opacity, broad, pressure off |
+| Pens | Always 3 | Pen 1: ink, medium, pressure on. Pen 2: orange at 55% opacity, broad, pressure off. Pen 3: blue, fine, pressure on |
 | Width presets (page units) | Fine 1.2 · Medium 2.2 · Bold 4.5 · Broad 9; slider 0.8 to 14 | Medium |
 | Colour slots | 6, each any colour with opacity | Ink `#1d1d1f`, blue `#2554c7`, green `#2f8f4e`, yellow `#b8891a`, red `#c93a2e`, orange `#c26a12` at 55% |
 | Draw with | Finger · Apple Pencil only | Finger |
@@ -117,7 +117,8 @@ Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"to
 | Three-finger swipe left / right | System undo / redo, if the workaround holds | Same |
 
 - **Selecting in Finger mode:** Select in the page menu turns the next drag into a lasso.
-- **After a lasso:** a menu offers Copy, Duplicate, Colour and Delete (red). Dragging inside the loop moves the strokes; tapping outside ends the selection.
+- **After a lasso:** a menu offers Copy, Duplicate, Colour (the six colour slots) and Delete (red). Dragging inside the loop moves the strokes; tapping outside ends the selection. No hint line under the loop. Select and Add space show a short toast when chosen ("Draw a loop to select", "Drag down to add space").
+- **Keyboard:** ⌘A select all, ⌘C copy, ⌘X cut, ⌘V paste, ⌘D duplicate, Delete removes the selection, Esc ends it.
 - **First Apple Pencil seen:** show a one-time prompt, "Apple Pencil detected. Use it for drawing and fingers for scrolling?" with Switch and Not now.
 - **Palm rejection:** in Apple Pencil only mode, touches are ignored for drawing while the Pencil is down.
 - **Undo** covers only this device's own actions (see the sync doc). A first-use hint says "Tap with two fingers to undo".

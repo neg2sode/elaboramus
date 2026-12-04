@@ -13,7 +13,9 @@
   let cur = null, lastPr = 0.5;        // stroke being drawn
   let sent = 0, sendT = 0;             // points of `cur` already announced
   let erasing = null, lastQ = null;    // eraser gesture: id -> stroke
-  let saveT = 0, thumbFor = '';
+  let saveT = 0, thumbFor = '', undoDirty = false;
+  const UNDO_MAX = 200;                // entries kept per page, saved so undo survives a reload
+  const changeFns = [];                // told when the page's strokes change (selection)
   const liveStrokes = new Map();      // other tabs' strokes being drawn: id -> {c, w, p}
 
   async function open(r, clientId) {
@@ -25,7 +27,10 @@
     for (const [id, t] of data.gone) sh.gone.set(id, t);
     clk = M.clock(Math.max(r.clock || 0, M.maxT(sh)));
     seq = M.nextSeq([...sh.strokes.keys(), ...sh.gone.keys()], client);
-    undoSt = []; redoSt = [];
+    const saved = await S.kvGet('undo:' + r.id);
+    undoSt = saved && Array.isArray(saved.undo) ? saved.undo : [];
+    redoSt = saved && Array.isArray(saved.redo) ? saved.redo : [];
+    undoDirty = false;
     cur = null; erasing = null;
     thumbFor = r.thumbKey || '';
     liveStrokes.clear();
@@ -57,6 +62,7 @@
     }
     list.sort(M.order);
     C.setList(list);
+    for (const fn of changeFns) fn();
   }
 
   // Show, save and announce a change from the model.
@@ -122,7 +128,7 @@
       const ch = M.change();
       M.put(sh, s, ch);
       commit(ch);
-      record({ kind: 'add', strokes: [M.clean(s)] });
+      record({ pairs: [[null, plain(s)]] });
     } else if (erasing) {
       const gone = [...erasing.values()];
       erasing = null; lastQ = null;
@@ -130,7 +136,7 @@
         const ch = M.change();
         M.erase(sh, gone.map(s => s.id), clk.next(), ch);
         commit(ch);
-        record({ kind: 'remove', strokes: gone.map(M.clean) });
+        record({ pairs: gone.map(g => [plain(g), null]) });
       }
     }
   }
@@ -206,41 +212,53 @@
     C.setOther(id, st);
   }
 
-  // ---------- undo and redo: this device's own actions ----------
+  // ---------- edits, undo and redo: this device's own actions ----------
+  const plain = s => ({ id: s.id, c: s.c, w: s.w, p: s.p });
+
   function record(entry) {
-    undoSt.push(entry); redoSt = [];
+    undoSt.push(entry);
+    if (undoSt.length > UNDO_MAX) undoSt.splice(0, undoSt.length - UNDO_MAX);
+    redoSt = [];
+    undoDirty = true; queueSave();
     ui().refresh();
     for (const fn of actionFns) fn();
   }
   const actionFns = [];
 
-  // Every undo and redo carries a new t.
-  function run(kind, strokes) {
-    const ch = M.change(), t = clk.next();
-    if (kind === 'add') for (const s of strokes) M.put(sh, { id: s.id, t, c: s.c, w: s.w, p: s.p }, ch);
-    else M.erase(sh, strokes.map(s => s.id), t, ch);
+  // Apply an edit (pairs of [before, after], see model.js) with one new t,
+  // and make it undoable.
+  function edit(pairs) {
+    if (!rec || !pairs.length) return;
+    pairs = pairs.map(([b, a]) => [b && plain(b), a && plain(a)]);
+    const ch = M.change();
+    M.applyPairs(sh, pairs, false, clk.next(), ch);
     commit(ch);
+    record({ pairs });
   }
+
+  // Undo entries from before milestone 4 were {kind, strokes}.
+  const pairsOf = e => e.pairs || (e.kind === 'add' ? e.strokes.map(x => [null, x]) : e.strokes.map(x => [x, null]));
+
   const busy = () => !!(cur || erasing);
   function undo() {
     if (!rec || busy() || !undoSt.length) return;
     const e = undoSt.pop();
-    run(e.kind === 'add' ? 'remove' : 'add', e.strokes);
+    const ch = M.change();
+    M.applyPairs(sh, pairsOf(e), true, clk.next(), ch);
+    commit(ch);
     redoSt.push(e);
+    undoDirty = true; queueSave();
     ui().refresh();
   }
   function redo() {
     if (!rec || busy() || !redoSt.length) return;
     const e = redoSt.pop();
-    run(e.kind, e.strokes);
+    const ch = M.change();
+    M.applyPairs(sh, pairsOf(e), false, clk.next(), ch);
+    commit(ch);
     undoSt.push(e);
+    undoDirty = true; queueSave();
     ui().refresh();
-  }
-  function clearAll() {
-    if (!rec || busy() || !list.length) return;
-    const all = list.map(M.clean);
-    run('remove', all);
-    record({ kind: 'remove', strokes: all });
   }
 
   // ---------- page record: edited time, clock, view, name, thumbnail ----------
@@ -255,6 +273,7 @@
     if (!rec) return Promise.resolve();
     const id = rec.id, t = clk.t, edited = rec.edited, view = C.getView();
     rec.clock = t; rec.view = view;
+    if (undoDirty) { undoDirty = false; S.kvSet('undo:' + id, { undo: undoSt, redo: redoSt }); }
     return S.updatePage(id, r => {
       r.clock = Math.max(r.clock || 0, t);
       r.edited = Math.max(r.edited || 0, edited || 0);
@@ -290,7 +309,10 @@
   }
 
   window.Elab.page = {
-    open, close, down, move, up, cancel, undo, redo, clearAll, flush, saveThumb,
+    open, close, down, move, up, cancel, undo, redo, edit, flush, saveThumb,
+    onChange(fn) { changeFns.push(fn); },
+    newId: () => M.strokeId(client, seq++),
+    byIds(ids) { const out = []; for (const id of ids) { const x = sh.strokes.get(id); if (x) out.push(x); } return out; },
     onAction(fn) { actionFns.push(fn); },
     remoteCancel(msg) {
       if (!rec || msg.page !== rec.id) return;

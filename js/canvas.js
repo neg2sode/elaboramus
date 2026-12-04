@@ -1,6 +1,12 @@
 /* Elaboramus canvas: the view (page units, scaling to the window, zoom and
-   scroll), drawing strokes (from Paper's renderer), other tabs' and people's
-   live strokes, and off-screen renders for thumbnails and export. */
+   scroll), drawing strokes (from Paper's renderer), the live stroke on its own
+   layer, other tabs' and people's live strokes, the selection overlay, and
+   off-screen renders for thumbnails and export.
+
+   Translucent strokes: a stroke is drawn as many short round-capped pieces,
+   whose overlaps would darken at every joint. So a translucent stroke is drawn
+   solid on a scratch canvas and composited once at its opacity, and the live
+   stroke is drawn solid on its own layer whose CSS opacity is the pen's. */
 (function () {
   'use strict';
   const M = Elab.model;
@@ -9,16 +15,21 @@
   const ZOOM_MIN = 1, ZOOM_MAX = 6;
   const LIVE_TTL = 4000;           // a live stroke with no news for this long is dropped
 
-  let cv, ctx, sc, space;
+  let cv, ctx, lv, lctx, scratch, sctx, sc, space;
   let W = 0, H = 0, DPR = 1;
   let zoom = 1, s = 1, cw = M.PAGE_W;   // s: CSS px per page unit; cw: page width in CSS px
   let list = [], live = null, bottom = 0;
   const others = new Map();             // live strokes from other tabs or people: id -> {c, w, p, at}
-  let pageColor = '#f7f7f7', dark = false;
+  let overlay = null;                   // selection, lasso and space preview (select.js)
+  const renderHooks = [];
+  let pageColor = '#f7f7f7', subColor = '#636366', dark = false;
   const shown = new Map();
 
-  function init(canvas, scroller, spacer) {
-    cv = canvas; ctx = cv.getContext('2d'); sc = scroller; space = spacer;
+  function init(canvas, liveCanvas, scroller, spacer) {
+    cv = canvas; ctx = cv.getContext('2d');
+    lv = liveCanvas; lctx = lv.getContext('2d');
+    scratch = document.createElement('canvas'); sctx = scratch.getContext('2d');
+    sc = scroller; space = spacer;
     readTheme();
     resize();
     addEventListener('resize', resize);
@@ -30,8 +41,10 @@
 
   // ---------- theme ----------
   function readTheme() {
-    const v = getComputedStyle(document.documentElement).getPropertyValue('--page').trim();
+    const css = getComputedStyle(document.documentElement);
+    const v = css.getPropertyValue('--page').trim();
     pageColor = /^#[0-9a-f]{3,8}$/i.test(v) ? v : '#f7f7f7';
+    subColor = css.getPropertyValue('--sub').trim() || '#636366';
     dark = M.contrast(pageColor, '#000000') < M.contrast(pageColor, '#ffffff');
     shown.clear();
   }
@@ -41,6 +54,7 @@
     if (!d) { d = M.displayColor(c, pageColor); shown.set(c, d); }
     return d;
   }
+  const alphaOf = hex8 => parseInt(hex8.slice(7, 9), 16) / 255;
 
   // ---------- view ----------
   const clampZoom = z => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z || 1));
@@ -66,8 +80,8 @@
     const v = getView();
     DPR = window.devicePixelRatio || 1;
     W = innerWidth; H = innerHeight;
-    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
-    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    for (const c of [cv, lv, scratch]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    for (const c of [cv, lv]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
     layout();
     place(v.x * s, v.y * s);
     render();
@@ -101,6 +115,7 @@
   }
 
   const toPage = (cx, cy) => ({ x: (cx - left()) / s, y: (cy + sc.scrollTop) / s });
+  const toScreen = (x, y) => ({ x: x * s + left(), y: y * s - sc.scrollTop });
 
   // ---------- strokes ----------
   function setList(l) {
@@ -111,7 +126,13 @@
     grow();
     schedule();
   }
-  function setLive(st) { live = st; if (!st) schedule(); }
+  // The live stroke is cleared on the next render, together with the commit,
+  // so it never blinks out for a frame.
+  function setLive(st) {
+    live = st;
+    if (st) lv.style.opacity = String(alphaOf(show(st.c)));
+    schedule();
+  }
 
   // Live strokes from elsewhere (another tab now, other people later).
   function setOther(id, st) {
@@ -142,38 +163,73 @@
     const p = st.p;
     g.beginPath(); g.arc(p[0], p[1], M.widthAt(st, p[2]) / 2, 0, Math.PI * 2); g.fill();
   }
-  function style(g, st, colorOf) {
-    g.strokeStyle = g.fillStyle = colorOf(st.c);
+  function solid(g, st, done, color) {
+    g.strokeStyle = g.fillStyle = color;
     g.lineCap = g.lineJoin = 'round';
-  }
-  function drawStroke(g, st, done, colorOf) {
     const n = st.p.length / 3;
-    style(g, st, colorOf || show);
     if (n === 1) { if (done) dot(g, st); return; }
     head(g, st);
     for (let k = 1; k < n - 1; k++) piece(g, st, k);
     if (done) tail(g, st);
   }
 
-  const pageTransform = () => ctx.setTransform(DPR * s, 0, 0, DPR * s, DPR * left(), -DPR * sc.scrollTop);
+  // Draw a finished stroke on g. A translucent one goes through the scratch
+  // canvas `sg` (same size as g's canvas) and is composited once.
+  function drawStroke(g, sg, st) {
+    const col = show(st.c), a = alphaOf(col);
+    if (a >= 0.999) { solid(g, st, true, col); return; }
+    const T = g.getTransform(), b = st.b || (st.b = M.bbox(st));
+    const W2 = sg.canvas.width, H2 = sg.canvas.height;
+    const x0 = Math.max(0, Math.floor(T.a * b[0] + T.e)), y0 = Math.max(0, Math.floor(T.d * b[1] + T.f));
+    const x1 = Math.min(W2, Math.ceil(T.a * b[2] + T.e)), y1 = Math.min(H2, Math.ceil(T.d * b[3] + T.f));
+    if (x1 <= x0 || y1 <= y0) return;
+    sg.setTransform(1, 0, 0, 1, 0, 0);
+    sg.clearRect(x0, y0, x1 - x0, y1 - y0);
+    sg.setTransform(T);
+    solid(sg, st, true, col.slice(0, 7));
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = a;
+    g.drawImage(sg.canvas, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+    g.restore();
+  }
+
+  const pageTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, DPR * left(), -DPR * sc.scrollTop);
 
   function render() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = pageColor;
     ctx.fillRect(0, 0, cv.width, cv.height);
-    pageTransform();
+    pageTransform(ctx);
     const x0 = -left() / s, x1 = (W - left()) / s;
     const y0 = sc.scrollTop / s, y1 = (sc.scrollTop + H) / s;
+    const visible = (b, dx, dy) => b[1] + dy < y1 && b[3] + dy > y0 && b[0] + dx < x1 && b[2] + dx > x0;
+    const ov = overlay, lifted = ov && ov.ids && (ov.dx || ov.dy) ? ov.ids : null;
     for (const st of list) {
-      const b = st.b;
-      if (b[1] < y1 && b[3] > y0 && b[0] < x1 && b[2] > x0) drawStroke(ctx, st, true);
+      if (lifted && lifted.has(st.id)) continue;
+      if (visible(st.b, 0, 0)) drawStroke(ctx, sctx, st);
+    }
+    // A selection being moved, or the page below an added space, drawn where it will land.
+    if (lifted) {
+      ctx.translate(ov.dx, ov.dy);
+      for (const st of list) if (lifted.has(st.id) && visible(st.b, ov.dx, ov.dy)) drawStroke(ctx, sctx, st);
+      pageTransform(ctx);
     }
     const now = performance.now();
     for (const [id, st] of others) {
       if (now - st.at > LIVE_TTL) { others.delete(id); continue; }
-      if (st.p.length) drawStroke(ctx, st, true);
+      if (st.p.length) { st.b = M.bbox(st); drawStroke(ctx, sctx, st); }
     }
-    if (live && live.p.length) drawStroke(ctx, live, false);
+    if (ov) drawOverlay(ov);
+
+    // The live stroke, solid on its own layer.
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.clearRect(0, 0, lv.width, lv.height);
+    if (live && live.p.length) {
+      pageTransform(lctx);
+      solid(lctx, live, false, show(live.c).slice(0, 7));
+    }
+    for (const fn of renderHooks) fn();
   }
   let raf = 0;
   function schedule() {
@@ -184,10 +240,42 @@
   // Paint only the newly settled piece of the live stroke.
   function paintLive() {
     if (!live) return;
-    pageTransform();
-    style(ctx, live, show);
+    pageTransform(lctx);
+    lctx.strokeStyle = lctx.fillStyle = show(live.c).slice(0, 7);
+    lctx.lineCap = lctx.lineJoin = 'round';
     const k = live.p.length / 3;
-    if (k === 2) head(ctx, live); else if (k > 2) piece(ctx, live, k - 2);
+    if (k === 2) head(lctx, live); else if (k > 2) piece(lctx, live, k - 2);
+  }
+
+  // ---------- selection overlay ----------
+  // { ids: Set, dx, dy, loop: [x, y, ...] closed, lasso: [x, y, ...] open, line: y }
+  function setOverlay(o) { overlay = o; schedule(); }
+  function drawOverlay(o) {
+    ctx.save();
+    ctx.lineWidth = 1.4 / s;
+    ctx.setLineDash([6 / s, 5 / s]);
+    ctx.strokeStyle = subColor;
+    const path = (pts, close) => {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i += 2) i ? ctx.lineTo(pts[i], pts[i + 1]) : ctx.moveTo(pts[i], pts[i + 1]);
+      if (close) ctx.closePath();
+    };
+    if (o.loop && o.loop.length >= 6) {
+      ctx.translate(o.dx || 0, o.dy || 0);
+      path(o.loop, true);
+      ctx.fillStyle = dark ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.03)';
+      ctx.fill();
+      ctx.stroke();
+      ctx.translate(-(o.dx || 0), -(o.dy || 0));
+    }
+    if (o.lasso && o.lasso.length >= 4) { path(o.lasso, false); ctx.stroke(); }
+    if (o.line !== undefined && o.line !== null) {
+      const xa = -left() / s, xb = (W - left()) / s;
+      for (const y of o.dy ? [o.line, o.line + o.dy] : [o.line]) {
+        ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(xb, y); ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   // ---------- off-screen renders ----------
@@ -197,14 +285,17 @@
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(M.PAGE_W * k));
     c.height = Math.max(1, Math.round(h * k));
-    const g = c.getContext('2d');
+    const s2 = document.createElement('canvas');
+    s2.width = c.width; s2.height = c.height;
+    const g = c.getContext('2d'), sg = s2.getContext('2d');
     g.fillStyle = pageColor;
     g.fillRect(0, 0, c.width, c.height);
     g.setTransform(k, 0, 0, k, 0, -y0 * k);
     for (const st of strokes) {
       const b = st.b || (st.b = M.bbox(st));
-      if (b[1] < y0 + h && b[3] > y0) drawStroke(g, st, true);
+      if (b[1] < y0 + h && b[3] > y0) drawStroke(g, sg, st);
     }
+    s2.width = s2.height = 0;
     return c;
   }
 
@@ -224,15 +315,16 @@
     for (const st of strokes) { const bb = st.b || (st.b = M.bbox(st)); if (bb[1] < top) top = bb[1]; }
     const y0 = top === Infinity || top < h * 0.6 ? 0 : Math.max(0, top - 40);
     // At thumbnail size a medium line would be under a pixel: draw the ink twice as thick.
-    const bold = strokes.map(st => ({ c: st.c, w: st.w * 2, p: st.p, b: st.b }));
+    const bold = strokes.map(st => { const b = { c: st.c, w: st.w * 2, p: st.p }; b.b = M.bbox(b); return b; });
     const c = renderRegion(bold, THUMB_W / M.PAGE_W, y0, h);
     return new Promise(res => c.toBlob(b => res(b), 'image/png'));
   }
 
   window.Elab.canvas = {
     init, readTheme, show, render, schedule,
-    getView, setView, zoomTo, toPage,
-    setList, setLive, paintLive, setOther, clearOthers,
+    getView, setView, zoomTo, toPage, toScreen,
+    setList, setLive, paintLive, setOther, clearOthers, setOverlay,
+    onRender: fn => renderHooks.push(fn),
     renderRegion, inkBottom, thumbnail,
     isDark: () => dark,
     pageColor: () => pageColor,
