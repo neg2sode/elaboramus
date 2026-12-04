@@ -57,12 +57,12 @@ A page is a set of strokes plus a set of tombstones. A stroke has five fields an
 
 - **Monoline needs no field.** A pen with pressure off records 0.5 for every point. The drawn width at a point is `w × (0.3 + 1.4 × pressure)`, as in Paper today.
 - **Tombstones.** An erased stroke leaves `id → t` in the page's tombstones, so a stroke erased on one device while devices were apart doesn't come back from another.
-- **Last writer wins per stroke.** `erase`, `restore`, `move` and `recolor` carry a new `t`. A device applies one only if its `t` is newer than what it holds for that stroke.
+- **Last writer wins per stroke.** `erase`, `restore`, `move` and `recolor` carry a new `t`. A device applies one only if its `t` is newer than what it holds for that stroke. Ties: an erase beats a stroke with the same `t`, and of two different versions with the same `t` (two devices edited the stroke at once with equal clocks) the one whose content sorts higher wins, so every device keeps the same one.
 - **Page record.** `id` (random, 10 base36 characters), `name`, `created`, `edited`, `secret` (once shared), `clock` (highest `t` seen).
 
 ## Messages and merge
 
-Every message is one JSON object with a `type` and the `page` id, under 16 KB. Larger content is split into several messages. In QR fallback mode the hub forwards every message it receives to its other links.
+Every message is one JSON object with a `type` and the `page` id, under 16 KB. A sheet goes in slices of 150 strokes; anything still over 16 KB (a very long stroke) is sent as `frag` messages (`id`, `i`, `n`, `s`: a slice of the JSON text) and put back together on arrival. A device says `hello` when a link opens and once more when it first hears the other's `hello`, so a greeting sent before the other end was listening isn't lost; other messages that arrive before `hello` wait for it. A fifth device gets `full` ("This page is full (4 of 4)"). In QR fallback mode the hub forwards every message it receives to its other links.
 
 | `type` | Fields | Sent when |
 | --- | --- | --- |
@@ -71,7 +71,8 @@ Every message is one JSON object with a `type` and the `page` id, under 16 KB. L
 | `sheet` | `strokes` (a slice), `gone`, `last` | After `hello`, by both sides |
 | `begin` | `id`, `c`, `w`, `p` (first point) | The pen goes down |
 | `pts` | `id`, `p` (new points only) | Every 40 ms while drawing |
-| `end` | `id`, `t`, `p` (all points, rounded) | The pen lifts; the stroke is committed |
+| `end` | `id`, `t`, `c`, `w`, `p` (all points, rounded) | The pen lifts; the stroke is committed |
+| `cancel` | `id` | A stroke in progress is dropped (a palm, or a finger that became a two-finger gesture) |
 | `erase` | `ids`, `t` | An eraser gesture ends, an undo removes strokes, or a selection is deleted |
 | `restore` | `strokes`, `t` | An undo brings strokes back, or a redo re-adds a stroke |
 | `move` | `strokes` (the moved strokes, whole), `t` | A selection is dropped after dragging, or space is added |

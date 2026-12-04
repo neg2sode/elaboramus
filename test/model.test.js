@@ -304,3 +304,15 @@ test('lasso: picks strokes with at least half their points inside', () => {
   assert.deepEqual(M.lassoPick([inside, half, out], sq), ['a', 'b']);
   assert.deepEqual(M.lassoPick([inside], [0, 0, 10, 10]), []);
 });
+
+test('ties: two different versions of a stroke with the same t settle the same in either order', () => {
+  const base = S('a:1', 1);
+  const moved = { ...base, t: 5, p: [30, 30, 0.5, 40, 40, 0.5] };
+  const red = { ...base, t: 5, c: '#c93a2eff' };
+  const A = M.sheet(), B = M.sheet();
+  M.put(A, { ...base }); M.put(B, { ...base });
+  M.put(A, { ...moved }); M.put(A, { ...red });
+  M.put(B, { ...red }); M.put(B, { ...moved });
+  assert.deepEqual(A.strokes.get('a:1'), B.strokes.get('a:1'));
+  assert.ok(!M.put(A, { ...A.strokes.get('a:1') }), 'the same version again is a no-op');
+});

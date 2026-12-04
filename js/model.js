@@ -100,13 +100,14 @@
   const change = () => ({ ops: [] });
 
   // Add a stroke, or a newer version of one (restore, move, recolor).
-  // Skipped when the page already holds that id at the same or a newer t,
-  // or a tombstone at the same or a newer t (ties go to the erase).
+  // Skipped when the page already holds that id at a newer t (at the same t,
+  // the version that sorts higher by content wins), or a tombstone at the same
+  // or a newer t (ties go to the erase).
   function put(sh, s, ch) {
     const g = sh.gone.get(s.id);
     if (g !== undefined && g >= s.t) return false;
     const cur = sh.strokes.get(s.id);
-    if (cur && cur.t >= s.t) return false;
+    if (cur && (cur.t > s.t || (cur.t === s.t && !wins(s, cur)))) return false;
     sh.strokes.set(s.id, s);
     ch && ch.ops.push({ k: 'put', s });
     if (g !== undefined) {
@@ -114,6 +115,14 @@
       ch && ch.ops.push({ k: 'untomb', id: s.id });
     }
     return true;
+  }
+
+  // Two different versions of a stroke with the same t (two devices edited it
+  // at once with equal clocks): every device keeps the same one, by content.
+  const versionKey = s => s.c + '|' + s.w + '|' + s.p.join(',');
+  function wins(a, b) {
+    const ka = versionKey(a), kb = versionKey(b);
+    return ka > kb;
   }
 
   // Erase ids at time t. A stroke with a newer t (restored or changed later) survives.

@@ -22,7 +22,9 @@
   const others = new Map();             // live strokes from other tabs or people: id -> {c, w, p, at}
   let overlay = null;                   // selection, lasso and space preview (select.js)
   const renderHooks = [];
-  let pageColor = '#f7f7f7', subColor = '#636366', dark = false;
+  let pageColor = '#f7f7f7', subColor = '#636366', raisedColor = '#fcfcfc', lineColor = 'rgba(0,0,0,.08)', dark = false;
+  const tags = new Map();               // name tags fading after a partner lifts the pen: id -> {name, x, y, until}
+  const TAG_FADE = 1000;
   const shown = new Map();
 
   function init(canvas, liveCanvas, scroller, spacer) {
@@ -45,6 +47,8 @@
     const v = css.getPropertyValue('--page').trim();
     pageColor = /^#[0-9a-f]{3,8}$/i.test(v) ? v : '#f7f7f7';
     subColor = css.getPropertyValue('--sub').trim() || '#636366';
+    raisedColor = css.getPropertyValue('--raised').trim() || '#fcfcfc';
+    lineColor = css.getPropertyValue('--line').trim() || 'rgba(0,0,0,.08)';
     dark = M.contrast(pageColor, '#000000') < M.contrast(pageColor, '#ffffff');
     shown.clear();
   }
@@ -135,11 +139,38 @@
   }
 
   // Live strokes from elsewhere (another tab now, other people later).
-  function setOther(id, st) {
-    if (st) { st.at = performance.now(); others.set(id, st); } else others.delete(id);
+  // With `fade`, a removed stroke leaves its name tag for about a second.
+  function setOther(id, st, fade) {
+    if (st) { st.at = performance.now(); others.set(id, st); tags.delete(id); }
+    else {
+      const old = others.get(id);
+      if (fade && old && old.name && old.p.length >= 3) {
+        const n = old.p.length;
+        tags.set(id, { name: old.name, x: old.p[n - 3], y: old.p[n - 2], until: performance.now() + TAG_FADE });
+      }
+      others.delete(id);
+    }
     schedule();
   }
-  function clearOthers() { others.clear(); schedule(); }
+  function clearOthers() { others.clear(); tags.clear(); schedule(); }
+
+  // A small grey tag with the person's name, just past their pen tip.
+  function drawTag(name, x, y, alpha) {
+    const p = toScreen(x, y);
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.globalAlpha = alpha;
+    ctx.font = '500 13px -apple-system, system-ui, sans-serif';
+    const w = Math.ceil(ctx.measureText(name).width) + 20, h = 26, tx = p.x + 10, ty = p.y + 10;
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(tx, ty, w, h, 13) : ctx.rect(tx, ty, w, h);
+    ctx.fillStyle = raisedColor; ctx.fill();
+    ctx.strokeStyle = lineColor; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = subColor;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(name, tx + 10, ty + h / 2 + 0.5);
+    ctx.restore();
+  }
 
   // A stroke is drawn as: head line, smoothed quadratic pieces, tail line.
   function line(g, st, x1, y1, x2, y2, pr) {
@@ -221,6 +252,16 @@
       if (st.p.length) { st.b = M.bbox(st); drawStroke(ctx, sctx, st); }
     }
     if (ov) drawOverlay(ov);
+    for (const st of others.values()) {
+      const n = st.p.length;
+      if (st.name && n >= 3) drawTag(st.name, st.p[n - 3], st.p[n - 2], 1);
+    }
+    for (const [id, t] of tags) {
+      const left = t.until - now;
+      if (left <= 0) { tags.delete(id); continue; }
+      drawTag(t.name, t.x, t.y, Math.min(1, left / 400));
+    }
+    if (tags.size) schedule();
 
     // The live stroke, solid on its own layer.
     lctx.setTransform(1, 0, 0, 1, 0, 0);

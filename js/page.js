@@ -16,7 +16,18 @@
   let saveT = 0, thumbFor = '', undoDirty = false;
   const UNDO_MAX = 200;                // entries kept per page, saved so undo survives a reload
   const changeFns = [];                // told when the page's strokes change (selection)
-  const liveStrokes = new Map();      // other tabs' strokes being drawn: id -> {c, w, p}
+  const liveStrokes = new Map();      // other tabs' and people's strokes being drawn: id -> {c, w, p, name}
+  let session = null;                 // sync with other devices (peers.js)
+
+  // What other people see on this device's name tag, until names can be set.
+  function deviceName() {
+    const ua = navigator.userAgent;
+    if (/iPhone/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+    if (/Macintosh/.test(ua)) return 'Mac';
+    if (/Android/.test(ua)) return 'Android';
+    return 'Computer';
+  }
 
   async function open(r, clientId) {
     client = clientId;
@@ -35,6 +46,13 @@
     thumbFor = r.thumbKey || '';
     liveStrokes.clear();
     C.clearOthers();
+    if (session) session.close();
+    session = Elab.peers.createSession({
+      page: r.id, client, name: deviceName(), sheet: sh, clock: clk,
+      onChange: applyPeer, onLive: peerLive,
+      onPeers: list => ui().peersChanged && ui().peersChanged(list),
+      onFull: () => ui().toast('This page is full (4 of 4)'),
+    });
     rebuild();
     C.setView(r.view);
     ui().refresh();
@@ -46,6 +64,7 @@
     if (cur || erasing) up();
     await flush();
     await saveThumb();
+    if (session) { session.close(); session = null; }
     rec = null;
     sh = M.sheet(); list = []; undoSt = []; redoSt = [];
     liveStrokes.clear();
@@ -78,9 +97,38 @@
       rebuild();
     }
     S.write(rec.id, ch);
+    if (session) session.local(ch);
     rec.edited = Date.now();
     queueSave();
     ui().refresh();
+  }
+
+  // Changes from other devices: shown, saved here (and so announced to this
+  // device's other tabs), never sent back.
+  function applyPeer(ch) {
+    if (!rec) return;
+    for (const op of ch.ops) if (op.k === 'put') { liveStrokes.delete(op.s.id); C.setOther(op.s.id, null, true); }
+    rebuild();
+    S.write(rec.id, ch);
+    rec.edited = Date.now();
+    queueSave();
+    ui().refresh();
+  }
+
+  // Other people's strokes in progress, with their name tag.
+  function peerLive(e) {
+    if (e.type === 'begin') {
+      const st = { c: e.c, w: e.w, p: e.p.slice(), name: e.name };
+      liveStrokes.set(e.id, st);
+      C.setOther(e.id, st);
+    } else if (e.type === 'pts') {
+      liveAppend(e.id, e.p);
+    } else if (e.type === 'cancel') {
+      liveStrokes.delete(e.id);
+      C.setOther(e.id, null);
+    } else if (e.type === 'gone') {
+      for (const id of [...liveStrokes.keys()]) if (id.startsWith(e.from + ':')) { liveStrokes.delete(id); C.setOther(id, null); }
+    }
   }
 
   // ---------- gestures from input.js ----------
@@ -95,7 +143,9 @@
     lastPr = pen.pr ? q.pr : 0.5;
     cur = { id: M.strokeId(client, seq++), c: pen.c, w: pen.w, pr: pen.pr, p: [q.x, q.y, lastPr] };
     C.setLive(cur);
-    S.announce({ type: 'begin', page: rec.id, id: cur.id, c: cur.c, w: cur.w, p: M.roundPoints(cur.p) });
+    const begin = { type: 'begin', page: rec.id, id: cur.id, c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
+    S.announce(begin);
+    if (session) session.live(begin);
     sent = 3;
   }
 
@@ -114,7 +164,9 @@
   function sendPoints() {
     sendT = 0;
     if (!cur || !rec || cur.p.length <= sent) return;
-    S.announce({ type: 'pts', page: rec.id, id: cur.id, p: M.roundPoints(cur.p.slice(sent)) });
+    const pts = { type: 'pts', page: rec.id, id: cur.id, p: M.roundPoints(cur.p.slice(sent)) };
+    S.announce(pts);
+    if (session) session.live(pts);
     sent = cur.p.length;
   }
 
@@ -122,6 +174,7 @@
     ui().dim(false);
     if (cur) {
       clearTimeout(sendT); sendT = 0;
+      sendPoints();
       const s = { id: cur.id, t: clk.next(), c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
       cur = null;
       C.setLive(null);
@@ -148,6 +201,7 @@
     clearTimeout(sendT); sendT = 0;
     if (cur) {
       if (rec) S.announce({ type: 'cancel', page: rec.id, id: cur.id });
+      if (session) session.live({ type: 'cancel', id: cur.id });
       cur = null;
       C.setLive(null);
     } else if (erasing) {
@@ -201,7 +255,10 @@
         clk.see(op.t); seen(op.id);
       }
     }
-    if (ch.ops.length) { rebuild(); ui().refresh(); }
+    if (ch.ops.length) {
+      rebuild(); ui().refresh();
+      if (session) session.local(ch);      // this device's other tab: pass it on to other devices
+    }
   }
 
   function liveAppend(id, p) {
@@ -311,6 +368,8 @@
   window.Elab.page = {
     open, close, down, move, up, cancel, undo, redo, edit, flush, saveThumb,
     onChange(fn) { changeFns.push(fn); },
+    connect: transport => (session ? session.connect(transport) : null),
+    peers: () => (session ? session.peers() : []),
     newId: () => M.strokeId(client, seq++),
     byIds(ids) { const out = []; for (const id of ids) { const x = sh.strokes.get(id); if (x) out.push(x); } return out; },
     onAction(fn) { actionFns.push(fn); },
