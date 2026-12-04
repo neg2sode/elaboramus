@@ -135,6 +135,21 @@
     }
   }
 
+  // Drop the gesture in progress without a trace: a finger that turned out to
+  // be the start of a two-finger gesture, or a palm that touched before the Pencil.
+  function cancel() {
+    ui().dim(false);
+    clearTimeout(sendT); sendT = 0;
+    if (cur) {
+      if (rec) S.announce({ type: 'cancel', page: rec.id, id: cur.id });
+      cur = null;
+      C.setLive(null);
+    } else if (erasing) {
+      erasing = null; lastQ = null;
+      rebuild();
+    }
+  }
+
   // The eraser removes whole strokes it touches, sampling along its path so
   // fast swipes don't skip any. Removed from view now, erased on lift.
   function eraseAt(q) {
@@ -192,7 +207,12 @@
   }
 
   // ---------- undo and redo: this device's own actions ----------
-  function record(entry) { undoSt.push(entry); redoSt = []; ui().refresh(); }
+  function record(entry) {
+    undoSt.push(entry); redoSt = [];
+    ui().refresh();
+    for (const fn of actionFns) fn();
+  }
+  const actionFns = [];
 
   // Every undo and redo carries a new t.
   function run(kind, strokes) {
@@ -270,7 +290,13 @@
   }
 
   window.Elab.page = {
-    open, close, down, move, up, undo, redo, clearAll, flush, saveThumb,
+    open, close, down, move, up, cancel, undo, redo, clearAll, flush, saveThumb,
+    onAction(fn) { actionFns.push(fn); },
+    remoteCancel(msg) {
+      if (!rec || msg.page !== rec.id) return;
+      liveStrokes.delete(msg.id);
+      C.setOther(msg.id, null);
+    },
     rename, reloadRecord, applyRemote,
     remoteBegin(msg) {
       if (!rec || msg.page !== rec.id || typeof msg.id !== 'string' || !Array.isArray(msg.p)) return;

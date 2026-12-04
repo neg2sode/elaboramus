@@ -81,7 +81,7 @@ The toolbar dims to 35% opacity while drawing, as in Paper today.
 - Select, Paste, Add space
 - Rename, Export… (PNG, PDF, JSON), Delete page (red, with a confirmation), Leave session (red)
 
-Home also has **Import**, next to New page, for `.elaboramus.json` files. Until milestone 3 replaces it, the page view keeps Paper's toolbar with the page menu button added in front.
+Home also has **Import**, next to New page, for `.elaboramus.json` files. The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z, or the system undo workaround; clearing is Select all + Delete (milestone 4).
 
 **Partner presence:** while someone draws, a small grey name tag (`raised` background, `sub` text) follows their pen tip and fades about 1 s after they lift it.
 
@@ -100,7 +100,7 @@ A pen is only a colour, a width and pressure on or off. There are no pen types: 
 
 **Changing a colour slot.** Tap a slot to use it. Tap the selected slot again to open the iOS colour picker for that slot. It is an `<input type="color" alpha colorspace="display-p3">`, so the picker includes an Opacity slider. The picked colour replaces the slot and becomes the active pen's colour. Only the selected slot is a colour input (the others are plain buttons), because iOS Safari does not open the picker from script.
 
-**Colours in light and dark.** A stroke keeps the colour it was drawn with. When a stroke would be hard to see on the viewer's page colour (contrast below 3:1), it is drawn with its lightness flipped in OKLCH (L becomes 1 − L), keeping hue, chroma and opacity. Black ink therefore shows near-white in dark mode, while mid blues and oranges stay as they are. Thumbnails follow the same rule. The swatches in the pen panel show the colour as it will appear in the current mode.
+**Colours in light and dark.** A stroke keeps the colour it was drawn with. When a stroke would be hard to see on the viewer's page colour (contrast below 3:1), and it is clearly on the page's side of the lightness scale (OKLCH L below 0.45 on a dark page, above 0.7 on a light one), it is drawn with its lightness flipped in OKLCH (L becomes 1 − L), keeping hue, chroma and opacity. (The lightness condition was added in milestone 3 so the default yellow, at 2.96:1 on the light page, keeps its designed look.) Black ink therefore shows near-white in dark mode, while mid blues and oranges stay as they are. Thumbnails follow the same rule. The swatches in the pen panel show the colour as it will appear in the current mode.
 
 ## Input and gestures
 
@@ -121,7 +121,7 @@ Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"to
 - **First Apple Pencil seen:** show a one-time prompt, "Apple Pencil detected. Use it for drawing and fingers for scrolling?" with Switch and Not now.
 - **Palm rejection:** in Apple Pencil only mode, touches are ignored for drawing while the Pencil is down.
 - **Undo** covers only this device's own actions (see the sync doc). A first-use hint says "Tap with two fingers to undo".
-- **System undo workaround:** keep a hidden text field focused with `inputmode="none"`, make one invisible edit in it per drawing action so the system undo stack has entries, and handle `beforeinput` events with `inputType` `historyUndo` / `historyRedo` by cancelling them and running Elaboramus's own undo or redo. Fragile: build it last, behind a flag.
+- **System undo workaround:** keep a hidden text field focused with `inputmode="none"`, make one invisible edit in it per drawing action so the system undo stack has entries, and handle `beforeinput` events with `inputType` `historyUndo` / `historyRedo` by cancelling them and running Elaboramus's own undo or redo. Fragile: build it last, behind a flag. (Built in milestone 3: add `?sysundo` to the address to turn it on, e.g. `https://<site>/?sysundo#/`.)
 - **Keyboard (iPad keyboard or desktop):** ⌘Z / Ctrl+Z undo, ⇧⌘Z / Ctrl+Y redo, P pen, E eraser, 1–3 pens, ⌘+ / ⌘− / ⌘0 zoom.
 - **Apple Pencil double-tap and squeeze** are not available to web pages, so they do nothing.
 

@@ -221,10 +221,62 @@
     return '#' + rgb.map(v => hex2(toGam(Math.min(1, Math.max(0, v))))).join('') + hex2(a);
   }
 
-  // The colour a stroke is shown in on a page of colour `page`.
+  // What a colour input gives back, as #rrggbbaa in sRGB: hex (3, 4, 6 or 8
+  // digits), rgb()/rgba(), or color(display-p3 | srgb r g b [/ a]) from the
+  // picker with alpha and colorspace="display-p3". Returns null when unreadable.
+  // `alpha` is used when the value carries no opacity of its own.
+  function parseCssColor(v, alpha) {
+    if (typeof v !== 'string') return null;
+    const s = v.trim().toLowerCase();
+    const keep = a => (a === undefined ? (alpha === undefined ? 1 : alpha) : a);
+    const num = (x, scale) => {
+      if (x === undefined) return undefined;
+      if (x.endsWith('%')) return parseFloat(x) / 100;
+      const n = parseFloat(x);
+      return Number.isFinite(n) ? n / scale : NaN;
+    };
+    let r, g, b, a;
+    if (s[0] === '#') {
+      const h = s.slice(1);
+      if (!/^([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(h)) return null;
+      const [R, G, B, A] = parse(s);
+      return toHex8('#' + [R, G, B].map(hex2).join('') + hex2(h.length === 4 || h.length === 8 ? A : keep()));
+    }
+    let m = /^rgba?\(([^)]*)\)$/.exec(s);
+    if (m) {
+      const parts = m[1].split(/[\s,/]+/).filter(Boolean);
+      if (parts.length < 3) return null;
+      [r, g, b] = parts.slice(0, 3).map(x => num(x, 255));
+      a = num(parts[3], 1);
+    } else if ((m = /^color\(\s*(display-p3|srgb)\s+([^)]*)\)$/.exec(s))) {
+      const parts = m[2].split(/[\s/]+/).filter(Boolean);
+      if (parts.length < 3) return null;
+      [r, g, b] = parts.slice(0, 3).map(x => num(x, 1));
+      a = num(parts[3], 1);
+      if (m[1] === 'display-p3' && [r, g, b].every(Number.isFinite)) {
+        const [lr, lg, lb] = [r, g, b].map(toLin);
+        [r, g, b] = [
+          1.2249401762805598 * lr - 0.22494017628055996 * lg,
+          -0.04205695470968816 * lr + 1.0420569547096881 * lg,
+          -0.019637554590334432 * lr - 0.07863604555063187 * lg + 1.0982736001409663 * lb,
+        ].map(x => toGam(Math.min(1, Math.max(0, x))));
+      }
+    } else return null;
+    if (![r, g, b].every(Number.isFinite) || (a !== undefined && !Number.isFinite(a))) return null;
+    return '#' + [r, g, b, keep(a)].map(hex2).join('');
+  }
+
+  const oklabL = c => { const [r, g, b] = parse(c); return linToOklab(toLin(r), toLin(g), toLin(b))[0]; };
+
+  // The colour a stroke is shown in on a page of colour `page`: flipped when it
+  // is hard to see (contrast below 3:1) and clearly on the page's side of the
+  // lightness scale (OKLCH L below 0.45 on a dark page, above 0.7 on a light
+  // one). Mid colours, which flipping would barely change, stay as drawn.
   function displayColor(c, page) {
     const h = toHex8(c);
-    return contrast(h, page) >= 3 ? h : flip(h);
+    if (contrast(h, page) >= 3) return h;
+    const L = oklabL(h), darkPage = oklabL(page) < 0.5;
+    return (darkPage ? L < 0.45 : L > 0.7) ? flip(h) : h;
   }
 
   // ---------- migration from Paper ----------
@@ -293,7 +345,7 @@
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, bbox, hits,
     sheet, change, put, erase, merge, maxT,
-    toHex8, contrast, flip, displayColor,
+    toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,
   };
   root.Elab = root.Elab || {};

@@ -228,3 +228,30 @@ test('export: other files are refused with a short message', () => {
   assert.deepEqual(d.strokes.map(s => s.id), ['a:1']);
   assert.deepEqual(d.gone, [['a:9', 5]]);
 });
+
+test('colour picker values: hex, rgb() and display-p3, with opacity kept', () => {
+  assert.equal(M.parseCssColor('#2554C7'), '#2554c7ff');
+  assert.equal(M.parseCssColor('#2554c7', 0.55), '#2554c78c');      // no alpha in the value: keep the slot's
+  assert.equal(M.parseCssColor('#2554c780', 0.55), '#2554c780');
+  assert.equal(M.parseCssColor('rgb(37 84 199 / 50%)'), '#2554c780');
+  assert.equal(M.parseCssColor('rgba(37, 84, 199, 0.25)'), '#2554c740');
+  assert.equal(M.parseCssColor('color(srgb 1 0 0 / 0.5)'), '#ff000080');
+  // Pure display-p3 red is outside sRGB: clipped to sRGB red.
+  assert.equal(M.parseCssColor('color(display-p3 1 0 0)'), '#ff0000ff');
+  // A P3 grey is the same grey in sRGB.
+  assert.equal(M.parseCssColor('color(display-p3 0.6 0.6 0.6 / 0.4)'), '#99999966');
+  assert.equal(M.parseCssColor('color(display-p3 0.6 0.6 0.6)', 0.55), '#9999998c');
+  assert.equal(M.parseCssColor('hsl(0 100% 50%)'), null);
+  assert.equal(M.parseCssColor('#12'), null);
+});
+
+test('colour flipping: the default palette shows as designed in both modes', () => {
+  const light = '#f7f7f7', dark = '#1a1a1a';
+  for (const c of ['#2554c7ff', '#2f8f4eff', '#b8891aff', '#c93a2eff', '#c26a128c']) {
+    assert.equal(M.displayColor(c, light), c, c + ' in light');
+    assert.equal(M.displayColor(c, dark), c, c + ' in dark');
+  }
+  assert.notEqual(M.displayColor('#1d1d1fff', dark), '#1d1d1fff');
+  assert.notEqual(M.displayColor('#5a3a10ff', dark), '#5a3a10ff', 'dark brown flips on a dark page');
+  assert.notEqual(M.displayColor('#c0c0c0ff', light), '#c0c0c0ff', 'light grey flips on a light page');
+});

@@ -38,19 +38,37 @@
 <nav id="bar" aria-label="Tools">
   <button id="menu-btn" aria-label="Page menu" aria-expanded="false" aria-controls="menu" title="Page menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg></button>
   <span class="sep" aria-hidden="true"></span>
-  <button id="pen" class="on" aria-pressed="true" aria-label="Pen (P)" title="Pen (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/><path d="M14 7l3 3"/></svg><span id="pen-bar" aria-hidden="true"></span></button>
-  <button id="eraser" aria-pressed="false" aria-label="Eraser (E)" title="Eraser (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19.5L3.9 14.9a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-8.6 8.6z"/><path d="M8.5 19.5H20"/><path d="M7.5 9l7.5 7.5"/></svg></button>
-  <span class="sep" aria-hidden="true"></span>
-  <button class="col on" data-c="#1d1d1fff" aria-pressed="true" aria-label="Ink" title="Ink"><span class="dot"></span></button>
-  <button class="col" data-c="#2554c7ff" aria-pressed="false" aria-label="Blue" title="Blue"><span class="dot"></span></button>
-  <button class="col" data-c="#c93a2eff" aria-pressed="false" aria-label="Red" title="Red"><span class="dot"></span></button>
-  <button id="size" aria-label="Stroke width" title="Stroke width"><span class="sz" style="width:4px;height:4px"></span></button>
-  <span class="sep" aria-hidden="true"></span>
-  <button id="undo" aria-label="Undo" title="Undo (⌘Z)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-  <button id="redo" aria-label="Redo" title="Redo (⇧⌘Z)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
-  <span class="sep" aria-hidden="true"></span>
-  <button id="clear" aria-label="Clear page (undoable)" title="Clear page (undoable)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
+  <button id="pen" class="on" aria-pressed="true" aria-expanded="false" aria-controls="panel" aria-label="Pen. Tap again for pen settings" title="Pen (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/><path d="M14 7l3 3"/></svg><span id="pen-bar" aria-hidden="true"></span></button>
+  <button id="eraser" aria-pressed="false" aria-label="Eraser" title="Eraser (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19.5L3.9 14.9a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-8.6 8.6z"/><path d="M8.5 19.5H20"/><path d="M7.5 9l7.5 7.5"/></svg></button>
 </nav>
+
+<div id="panel-wrap" hidden>
+  <div id="panel" role="dialog" aria-label="Pen">
+    <div class="panel-main">
+      <div class="pp-width">
+        <div id="widths" role="radiogroup" aria-label="Width"></div>
+        <label id="fine" class="fine" hidden>
+          <input id="fine-range" type="range" min="0.8" max="14" step="0.1" aria-label="Width, fine-tune">
+          <span id="fine-val" aria-hidden="true"></span>
+        </label>
+        <label class="pressure">Pressure <input id="pressure" type="checkbox" switch></label>
+      </div>
+      <span class="vsep" aria-hidden="true"></span>
+      <div id="slots" role="radiogroup" aria-label="Colours"></div>
+      <span class="vsep" aria-hidden="true"></span>
+      <div id="pens" role="radiogroup" aria-label="Pens, up to 3"></div>
+    </div>
+    <div class="panel-foot">
+      <span class="foot-label">Draw with</span>
+      <div id="drawwith" role="radiogroup" aria-label="Draw with">
+        <button type="button" role="radio" data-m="finger">Finger</button>
+        <button type="button" role="radio" data-m="pencil">Apple Pencil only</button>
+      </div>
+      <span id="foot-hint"></span>
+    </div>
+  </div>
+  <p class="panel-hint">Tap the selected width or colour again to adjust it · long-press a pen to remove it</p>
+</div>
 
 <div id="menu" role="dialog" aria-label="Page menu" hidden>
   <a href="#/" class="row back"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>All pages</a>
@@ -72,6 +90,14 @@
 </div>
 
 <p id="toast" role="status" aria-live="polite" hidden></p>
+
+<div id="prompt" role="dialog" aria-labelledby="prompt-text" hidden>
+  <p id="prompt-text">Apple Pencil detected. Use it for drawing and fingers for scrolling?</p>
+  <div class="prompt-actions">
+    <button id="prompt-no" class="btn" type="button">Not now</button>
+    <button id="prompt-yes" class="btn primary" type="button">Switch</button>
+  </div>
+</div>
 
 <script src="js/model.js"></script>
 <script src="js/store.js"></script>

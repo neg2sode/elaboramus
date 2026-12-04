@@ -1,15 +1,31 @@
-/* Elaboramus input: Apple Pencil and mouse draw; fingers scroll and pinch to
-   zoom (with momentum); trackpad pinch and Ctrl/⌘ + wheel zoom; keyboard
-   shortcuts. Touches are ignored while the Pencil is down (palm rejection). */
+/* Elaboramus input. Apple Pencil and mouse always draw with the selected tool.
+   What a finger does depends on "Draw with" (design-spec.md, Input and gestures):
+
+                          Finger mode            Apple Pencil only mode
+   one-finger drag        draws                  scrolls (with momentum)
+   two-finger drag/pinch  scrolls and zooms      scrolls and zooms
+   two-finger tap         undo                   undo
+   one-finger tap         draws a dot            finger tap menu (milestone 4)
+   long-press, then drag  draws                  lasso (milestone 4)
+
+   Touches are ignored while the Pencil is down, and a finger stroke that a
+   Pencil interrupts is dropped (palm rejection). Also trackpad pinch,
+   Ctrl/⌘ + wheel and keyboard shortcuts. */
 (function () {
   'use strict';
   const C = Elab.canvas;
   const P = () => Elab.page;
+  const U = () => Elab.ui;
+
+  const TAP_MS = 300, TAP_MOVE = 10, LONG_MS = 500;
+  const DROP_MS = 180, DROP_MOVE = 18;     // a finger stroke this young becomes a two-finger gesture
 
   let sc;
-  let drawId = null;                  // pointer drawing or erasing
-  const touches = new Map();          // touch pointerId -> {x, y}
-  let g = null;                       // touch gesture: anchor page point, start zoom and spread
+  let drawId = null, drawType = '', drawAt = null;   // pointer drawing or erasing
+  const touches = new Map();          // touch pointerId -> {x, y, x0, y0}
+  let g = null;                       // pan/pinch: anchor page point, start zoom and spread
+  let tap = null;                     // possible tap: {n, t0, moved}
+  let longT = 0;
   let samples = [];                   // recent scroll positions, for momentum
   let fling = 0;
   let tg = null;                      // Safari trackpad pinch
@@ -24,6 +40,7 @@
     for (const t of ['touchstart', 'touchmove']) sc.addEventListener(t, e => e.preventDefault(), { passive: false });
     sc.addEventListener('wheel', wheel, { passive: false });
     for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, gesture, { passive: false });
+    sc.addEventListener('contextmenu', e => e.preventDefault());
     addEventListener('keydown', key);
   }
 
@@ -33,50 +50,108 @@
     q.pr = e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 0.5;
     return q;
   }
+  const fingerDraws = () => U().inputMode() === 'finger';
 
   // ---------- pointers ----------
   function down(e) {
-    if (e.pointerType === 'touch') {
-      if (drawId !== null) return;                       // a palm while the Pencil draws
-      stopFling();
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (e.pointerType === 'touch') return touchDown(e);
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (drawId !== null && drawType !== 'touch') return;
+    e.preventDefault();
+    if (e.pointerType === 'pen') {
+      U().pencilSeen();
+      // The palm landed first: drop its stroke and any pan.
+      if (drawType === 'touch') { P().cancel(); drawId = null; }
+      touches.clear(); g = null; tap = null; clearTimeout(longT);
+    }
+    stopFling();
+    startDraw(e);
+  }
+
+  function startDraw(e) {
+    drawId = e.pointerId; drawType = e.pointerType;
+    drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
+    capture(e);
+    P().down(pagePoint(e), (e.buttons & 32) !== 0);
+  }
+
+  function touchDown(e) {
+    if (drawId !== null && drawType !== 'touch') return;       // a palm while the Pencil draws
+    stopFling();
+    const t = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY };
+
+    if (drawType === 'touch' && drawId !== null) {
+      // A second finger while one is drawing: a young stroke becomes a
+      // two-finger gesture; an established one ignores the extra finger.
+      const young = performance.now() - drawAt.t < DROP_MS ||
+        Math.hypot(touches.get(drawId).x - drawAt.x, touches.get(drawId).y - drawAt.y) < DROP_MOVE;
+      if (!young) return;
+      P().cancel();
+      drawId = null; drawType = '';
+      touches.set(e.pointerId, t);
       capture(e);
+      for (const o of touches.values()) { o.x0 = o.x; o.y0 = o.y; }
+      tap = { n: touches.size, t0: performance.now(), moved: false };
       regrab();
       return;
     }
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (drawId !== null) return;
-    e.preventDefault();
-    if (e.pointerType === 'pen' && touches.size) { touches.clear(); g = null; }   // the palm landed first
-    stopFling();
-    drawId = e.pointerId;
+
+    touches.set(e.pointerId, t);
     capture(e);
-    P().down(pagePoint(e), (e.buttons & 32) !== 0);
+    if (touches.size === 1) {
+      tap = { n: 1, t0: performance.now(), moved: false };
+      if (fingerDraws()) {
+        drawId = e.pointerId; drawType = 'touch';
+        drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
+        P().down(pagePoint(e), false);
+        return;
+      }
+      clearTimeout(longT);
+      longT = setTimeout(() => { if (tap && tap.n === 1 && !tap.moved) U().longPress && U().longPress(t.x, t.y); }, LONG_MS);
+    } else if (tap) {
+      tap.n = Math.max(tap.n, touches.size);
+      clearTimeout(longT);
+    }
+    regrab();
   }
 
   function move(e) {
     const t = touches.get(e.pointerId);
     if (t) {
       t.x = e.clientX; t.y = e.clientY;
+      if (tap && Math.hypot(t.x - t.x0, t.y - t.y0) > TAP_MOVE) { tap.moved = true; clearTimeout(longT); }
+      if (e.pointerId === drawId) { drawMove(e); return; }
       track();
       return;
     }
     if (e.pointerId !== drawId) return;
     e.preventDefault();
+    drawMove(e);
+  }
+  function drawMove(e) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ev of evs.length ? evs : [e]) P().move(pagePoint(ev));
   }
 
   function up(e) {
-    if (touches.has(e.pointerId)) {
+    if (e.pointerId === drawId) {
+      drawId = null; drawType = '';
       touches.delete(e.pointerId);
-      if (touches.size) regrab();
-      else { const pinched = g && g.pinched; g = null; if (!pinched) startFling(); }
+      tap = null;
+      if (e.type === 'pointercancel') P().cancel(); else P().up();
       return;
     }
-    if (e.pointerId !== drawId) return;
-    drawId = null;
-    P().up();
+    if (!touches.has(e.pointerId)) return;
+    touches.delete(e.pointerId);
+    if (touches.size) { regrab(); return; }
+    clearTimeout(longT);
+    const pinched = g && g.pinched;
+    g = null;
+    const tp = tap; tap = null;
+    const quick = tp && !tp.moved && !pinched && performance.now() - tp.t0 < TAP_MS && e.type !== 'pointercancel';
+    if (quick && tp.n === 2) { P().undo(); U().undoHintSeen && U().undoHintSeen(); return; }
+    if (quick && tp.n === 1) { U().fingerTap && U().fingerTap(e.clientX, e.clientY); return; }
+    if (!pinched) startFling();
   }
 
   // ---------- touch pan and pinch ----------
@@ -91,6 +166,7 @@
     return { x, y, d };
   }
   function regrab() {
+    if (!touches.size) return;
     const c = spread();
     const a = C.toPage(c.x, c.y);
     g = { ax: a.x, ay: a.y, z0: C.zoom(), d0: c.d, pinched: g ? g.pinched : false };
@@ -162,8 +238,9 @@
     C.zoomTo(f === 0 ? 1 : C.zoom() * f, a.x, a.y, w / 2, h / 2);
   }
   function key(e) {
-    const tag = e.target && e.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+    const t = e.target;
+    const tag = t && t.tagName;
+    if ((tag === 'INPUT' && t.type !== 'checkbox' && t.type !== 'range' && t.type !== 'color') || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
     if (!P().current()) return;                       // Home: no page shortcuts
     const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? P().redo() : P().undo(); }
@@ -172,9 +249,10 @@
     else if (mod && k === '-') { e.preventDefault(); zoomCentre(0.8); }
     else if (mod && k === '0') { e.preventDefault(); zoomCentre(0); }
     else if (mod || e.altKey) return;
-    else if (k === 'p') Elab.ui.setTool('pen');
-    else if (k === 'e') Elab.ui.setTool('eraser');
+    else if (k === 'p') U().setTool('pen');
+    else if (k === 'e') U().setTool('eraser');
+    else if (k === '1' || k === '2' || k === '3') U().selectPen(Number(k) - 1);
   }
 
-  window.Elab.input = { init };
+  window.Elab.input = { init, fingerDrawing: () => drawType === 'touch' };
 })();
