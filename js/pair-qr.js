@@ -1,46 +1,68 @@
 /* Elaboramus QR pairing, the fallback when the relay can't be reached
    (design/Pair.dc.html, design/Scan.dc.html):
 
-   1. The device on the page shows its WebRTC offer as a QR code (e1.o.…).
-   2. The other device scans it, opens the page and shows its answer (e1.a.…).
+   1. The device on the page shows its WebRTC offer as a QR code.
+   2. The other device scans it, opens the page and shows its answer.
    3. The first device scans that, and the two connect directly.
 
-   A code carries only what a data channel needs, packed into ~130 bytes
-   (see below), and travels as a link: https://<site>/#p=e1.o.…
+   A code carries only what a data channel needs, packed into ~110 bytes
+   (see below), and travels as a link: https://<site>/#<digits>
    The first device acts as the hub, forwarding between the others.
    The code format runs in Node for tests; the rest needs a browser. */
 (function (root) {
   'use strict';
 
   // ---------- the code format ----------
-  // A code is e1.o.<data> (offer) or e1.a.<data> (answer), where <data> is
-  // base64url of a compact binary form of just what a data channel needs:
-  //   byte 0      kind (bit 0: 0 offer, 1 answer), setup (bits 1-2: actpass, active, passive)
+  // A code is a string of digits: a compact binary form of just what a data
+  // channel needs, written as one big decimal number. QR codes pack digits
+  // at 3.3 bits each (letters cost 8), so the code stays small to scan.
+  //   byte 0      1 (bit 7, keeps the number's length) | candidate count (bits 3-4)
+  //               | setup (bits 1-2: actpass, active, passive) | kind (bit 0: 0 offer, 1 answer)
   //   7 bytes     page id (10 base36 characters, as a number)
-  //   1 + n       ICE username fragment
-  //   1 + n       ICE password
+  //   1 + n       ICE username fragment, 6 bits a character
+  //   1 + n       ICE password, 6 bits a character
   //   32 bytes    DTLS fingerprint (sha-256)
-  //   1 byte      candidate count, then per candidate:
-  //               type (0 host IPv4, 1 host IPv6, 2 host mDNS name, 3 srflx IPv4, 4 srflx IPv6),
-  //               address (4 or 16 bytes), port (2 bytes)
+  //   per candidate: type (0 host IPv4, 1 host IPv6, 2 host mDNS name, 3 srflx IPv4,
+  //               4 srflx IPv6), address (4 or 16 bytes), port (2 bytes)
+  // At most three candidates, local ones first: enough on the same Wi-Fi.
   // The rest of the SDP is the same for every Elaboramus data channel and is
-  // rebuilt on arrival. An offer is about 130 bytes, so the whole link stays
-  // near 220 characters and the QR code small.
-  const PREFIX = { o: 'e1.o.', a: 'e1.a.' };
+  // rebuilt on arrival. A link is https://<site>/#<about 260 digits>.
   const SETUPS = ['actpass', 'active', 'passive'];
-  const MAX_CANDS = 8;
+  const MAX_CANDS = 3;
+  const RANK = [0, 3, 1, 2, 4];             // by type: host IPv4, mDNS, srflx IPv4, host IPv6, srflx IPv6
+  const ICE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-  function b64url(bytes) {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  function toDigits(bytes) {
+    let hex = '';
+    for (const b of bytes) hex += b.toString(16).padStart(2, '0');
+    return BigInt('0x' + hex).toString(10);
   }
-  function unb64url(s) {
-    if (!/^[A-Za-z0-9_-]*$/.test(s)) throw new Error('bad');
-    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  function fromDigits(d) {
+    let hex = BigInt(d).toString(16);
+    if (hex.length % 2) hex = '0' + hex;
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
     return out;
+  }
+  function iceBytes(str) {
+    const out = [];
+    let acc = 0, bits = 0;
+    for (const ch of str) {
+      const v = ICE.indexOf(ch);
+      if (v < 0) throw new Error('unsupported description');
+      acc = (acc << 6) | v; bits += 6;
+      while (bits >= 8) { bits -= 8; out.push((acc >> bits) & 255); }
+    }
+    if (bits) out.push((acc << (8 - bits)) & 255);
+    return out;
+  }
+  function iceText(bytes, n) {
+    let s = '', acc = 0, bits = 0, i = 0;
+    while (s.length < n) {
+      if (bits < 6) { if (i >= bytes.length) throw new Error('short'); acc = ((acc << 8) | bytes[i++]) & 0xffff; bits += 8; }
+      bits -= 6; s += ICE[(acc >> bits) & 63];
+    }
+    return s;
   }
 
   // ---------- addresses ----------
@@ -94,7 +116,7 @@
     const cands = [];
     const re = /^a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ (host|srflx)/gim;
     let m;
-    while ((m = re.exec(sdp)) && cands.length < MAX_CANDS) {
+    while ((m = re.exec(sdp))) {
       const [, addr, port, typ] = m;
       let type = -1, bytes = null;
       if ((bytes = v4bytes(addr))) type = typ === 'host' ? 0 : 3;
@@ -105,6 +127,8 @@
       if (cands.some(c => c.key === key)) continue;
       cands.push({ key, type, bytes, port: Number(port) });
     }
+    cands.sort((a, b) => RANK[a.type] - RANK[b.type]);   // stable: keeps the browser's order within a type
+    cands.length = Math.min(cands.length, MAX_CANDS);
     return { ufrag, pwd, setup, fp: fp[1].split(':').map(x => parseInt(x, 16)), cands };
   }
 
@@ -142,41 +166,43 @@
     for (let i = 0; i < 10; i++) { s = B36[n % 36] + s; n = Math.floor(n / 36); }
     return s;
   }
-  const ascii = s => Array.from(s, ch => { const c = ch.charCodeAt(0); if (c < 33 || c > 126) throw new Error('bad'); return c; });
-
   // kind 'o' or 'a'; obj { p: page id, s: SDP }.
   async function encode(kind, obj) {
-    if (!PREFIX[kind] || !/^[0-9a-z]{10}$/.test(obj.p)) throw new Error('kind');
+    if ((kind !== 'o' && kind !== 'a') || !/^[0-9a-z]{10}$/.test(obj.p)) throw new Error('kind');
     const f = sdpFields(obj.s);
-    const u = ascii(f.ufrag), w = ascii(f.pwd);
-    if (u.length > 255 || w.length > 255) throw new Error('unsupported description');
-    const bytes = [(kind === 'a' ? 1 : 0) | (SETUPS.indexOf(f.setup) << 1), ...idBytes(obj.p), u.length, ...u, w.length, ...w, ...f.fp, f.cands.length];
+    if (f.ufrag.length > 255 || f.pwd.length > 255) throw new Error('unsupported description');
+    const head = 0x80 | (f.cands.length << 3) | (SETUPS.indexOf(f.setup) << 1) | (kind === 'a' ? 1 : 0);
+    const bytes = [head, ...idBytes(obj.p), f.ufrag.length, ...iceBytes(f.ufrag), f.pwd.length, ...iceBytes(f.pwd), ...f.fp];
     for (const c of f.cands) bytes.push(c.type, ...c.bytes, c.port >> 8, c.port & 255);
-    return PREFIX[kind] + b64url(Uint8Array.from(bytes));
+    return toDigits(bytes);
   }
 
-  // Accepts a bare code or a link with #p= (or #pair=). Throws for anything else.
+  // Finds the code in a link (#… or #p=…), a bare code, or pasted text with
+  // spaces or line breaks in it. Throws for anything else.
+  function find(text) {
+    const s = String(text || '').replace(/\s+/g, '');
+    const m = /^(?:[^#]*#(?:p=)?)?(\d{100,})(?:[.,;:!?)\]]*)$/.exec(s);
+    return m ? m[1] : null;
+  }
+
   async function decode(text) {
-    let s = String(text || '').trim();
-    const m = /#(?:p|pair)=([^\s#&]+)/.exec(s);
-    if (m) { try { s = decodeURIComponent(m[1]); } catch (e) { s = m[1]; } }
-    s = s.replace(/[.,;:!?)\]]+$/, '');        // punctuation picked up when copied from a message
-    const kind = s.startsWith(PREFIX.o) ? 'o' : s.startsWith(PREFIX.a) ? 'a' : null;
-    if (!kind) throw new Error('not a pairing code');
+    const digits = find(text);
+    if (!digits) throw new Error('not a pairing code');
     try {
-      const b = unb64url(s.slice(5));
+      const b = fromDigits(digits);
       let i = 0;
       const take = n => { if (i + n > b.length) throw new Error('short'); const out = b.subarray(i, i + n); i += n; return out; };
       const head = take(1)[0];
-      if ((head & 1) !== (kind === 'a' ? 1 : 0)) throw new Error('kind');
+      if (!(head & 0x80) || (head & 0x60)) throw new Error('version');
+      const kind = head & 1 ? 'a' : 'o';
       const setup = SETUPS[(head >> 1) & 3];
       if (!setup) throw new Error('setup');
+      const n = (head >> 3) & 3;
       const p = idText(take(7));
-      const str = () => String.fromCharCode(...take(take(1)[0]));
-      const ufrag = str(), pwd = str();
+      const ice = () => { const len = take(1)[0]; return iceText(take(Math.ceil(len * 6 / 8)), len); };
+      const ufrag = ice(), pwd = ice();
       const fp = Array.from(take(32));
-      const n = take(1)[0];
-      if (n > MAX_CANDS || !ufrag || !pwd) throw new Error('bad');
+      if (!ufrag || !pwd) throw new Error('bad');
       const cands = [];
       for (let k = 0; k < n; k++) {
         const type = take(1)[0];
@@ -192,7 +218,7 @@
     }
   }
 
-  const Q = { encode, decode };
+  const Q = { encode, decode, find };
   root.Elab = root.Elab || {};
   root.Elab.pair = Q;
   if (typeof module === 'object' && module.exports) { module.exports = Q; return; }
@@ -202,15 +228,18 @@
   const ui = () => Elab.ui;
   const $ = id => document.getElementById(id);
   const NO_CONNECT = 'Couldn’t connect. Use the same Wi-Fi, or a phone hotspot.';
-  const linkFor = code => location.origin + location.pathname + '#p=' + code;
+  const linkFor = code => location.origin + location.pathname + '#' + code;
 
   let pending = null;        // { role: 'offer' | 'answer', pc, dc?, page, code }
   let gen = 0;               // bumps on cancel, so stale async steps stop
 
-  // QR code as SVG: dark modules on white, sharp at any size.
+  // QR code as SVG: dark modules on white, sharp at any size. The digits at
+  // the end of a link go in a numeric segment, the densest kind.
   function qrSvg(text) {
     const q = qrcode(0, 'L');
-    q.addData(text, 'Byte');
+    const m = /^(.*?)(\d*)$/.exec(text);
+    if (m[1]) q.addData(m[1], 'Byte');
+    if (m[2]) q.addData(m[2], 'Numeric');
     q.make();
     const n = q.getModuleCount();
     let d = '';
@@ -414,7 +443,7 @@
         }
       } catch (e) {}
     }
-    if (text && /e1\.[oa]\./.test(text)) {
+    if (text && find(text)) {
       closeScan();
       handleCode(text);
       return;
@@ -438,7 +467,7 @@
   async function pasteLink() {
     let text = '';
     try { text = await navigator.clipboard.readText(); } catch (e) {}
-    if (!/e1\.[oa]\./.test(text)) text = prompt('Paste the link') || '';
+    if (!find(text)) text = prompt('Paste the link') || '';
     if (!text) return;
     closeScan();
     handleCode(text);

@@ -411,8 +411,8 @@
   }
 
   async function doRoute() {
-    // A pairing link: #p=e1.o.… or e1.a.… (or the older #pair=)
-    if (/^#(p|pair)=/.test(location.hash)) {
+    // A pairing link: #<digits> (or #p=<digits>)
+    if (/^#(p=)?\d{100,}$/.test(location.hash)) {
       const code = location.hash;
       const cur = P.current();
       history.replaceState(null, '', cur ? '#/page/' + cur.id : '#/');

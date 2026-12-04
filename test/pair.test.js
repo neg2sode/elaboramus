@@ -32,9 +32,11 @@ const CHROME = [
 const field = (sdp, k) => (new RegExp('^a=' + k + ':(.+)$', 'm').exec(sdp) || [])[1];
 const cands = sdp => [...sdp.matchAll(/^a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ (host|srflx)/gm)].map(m => m.slice(1).join(' '));
 
+const SITE = 'https://neg2sode.github.io/elaboramus/#';
+
 test('pairing codes: an offer survives the round trip with everything a data channel needs', async () => {
   const code = await Q.encode('o', { p: '2sk012hj16', s: SAFARI });
-  assert.match(code, /^e1\.o\.[A-Za-z0-9_-]+$/);
+  assert.match(code, /^\d+$/);
   const d = await Q.decode(code);
   assert.equal(d.kind, 'o');
   assert.equal(d.obj.p, '2sk012hj16');
@@ -42,39 +44,51 @@ test('pairing codes: an offer survives the round trip with everything a data cha
   assert.deepEqual(cands(d.obj.s), [
     '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.local 54546 host',
     '5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9.local 59095 host',
-    '2001:db8:4e83:9e01:b91a:160f:32e3:607c 54546 srflx',
     '203.0.113.42 59095 srflx',
-  ], 'UDP candidates only, addresses exact');
+  ], 'UDP only, local first, at most three, addresses exact');
   assert.match(d.obj.s, /^m=application 9 UDP\/DTLS\/SCTP webrtc-datachannel$/m);
 });
 
 test('pairing codes: an answer with IPv4, IPv6 and odd ICE characters', async () => {
   const code = await Q.encode('a', { p: 'k3j4h5g6f7', s: CHROME });
-  assert.ok(code.startsWith('e1.a.'));
   const d = await Q.decode(code);
   assert.equal(d.kind, 'a');
+  assert.equal(d.obj.p, 'k3j4h5g6f7');
   for (const k of ['ice-ufrag', 'ice-pwd', 'fingerprint', 'setup']) assert.equal(field(d.obj.s, k), field(CHROME, k), k);
-  assert.deepEqual(cands(d.obj.s), ['192.168.1.23 61001 host', 'fe80::1c2b:3aff:fe00:12 61002 host', '203.0.113.9 61001 srflx']);
+  assert.deepEqual(cands(d.obj.s), ['192.168.1.23 61001 host', '203.0.113.9 61001 srflx', 'fe80::1c2b:3aff:fe00:12 61002 host']);
 });
 
-test('pairing codes: the whole link stays short', async () => {
-  const code = await Q.encode('o', { p: '2sk012hj16', s: SAFARI });
-  const link = 'https://neg2sode.github.io/elaboramus/#p=' + code;
-  assert.ok(link.length <= 240, 'link is ' + link.length + ' characters');
+test('pairing codes: ICE strings of every length pack and unpack', async () => {
+  for (let n = 4; n <= 32; n++) {
+    const pwd = 'aZ09+/xY'.repeat(4).slice(0, n);
+    const d = await Q.decode(await Q.encode('o', { p: '0000000001', s: CHROME.replace(/ice-pwd:.*/, 'ice-pwd:' + pwd) }));
+    assert.equal(field(d.obj.s, 'ice-pwd'), pwd);
+    assert.equal(d.obj.p, '0000000001');
+  }
 });
 
-test('pairing codes: links, pasted text and trailing punctuation are accepted', async () => {
+test('pairing codes: the link and its QR code stay small', async () => {
+  global.qrcode = require('../vendor/qrcode-generator.js');
   const code = await Q.encode('o', { p: '2sk012hj16', s: SAFARI });
-  for (const t of [code, ' ' + code + '.\n', 'https://neg2sode.github.io/elaboramus/#p=' + code, 'see https://x.org/e/#pair=' + code + ' thanks']) {
+  const link = SITE + code;
+  assert.ok(link.length <= 320, 'link is ' + link.length + ' characters');
+  const q = global.qrcode(0, 'L');
+  q.addData(SITE, 'Byte'); q.addData(code, 'Numeric'); q.make();
+  assert.ok(q.getModuleCount() <= 45, 'QR code is ' + q.getModuleCount() + ' modules');
+});
+
+test('pairing codes: links, pasted text, line breaks and trailing punctuation are accepted', async () => {
+  const code = await Q.encode('o', { p: '2sk012hj16', s: SAFARI });
+  const broken = code.slice(0, 50) + '\n' + code.slice(50, 120) + ' ' + code.slice(120);
+  for (const t of [code, ' ' + code + '.\n', SITE + code, 'https://x.org/e/#p=' + code + ').', broken, SITE + broken]) {
     assert.equal((await Q.decode(t)).obj.p, '2sk012hj16', t.slice(0, 30));
   }
 });
 
-test('pairing codes: other prefixes and broken codes are rejected', async () => {
+test('pairing codes: other text and broken codes are rejected', async () => {
   const code = await Q.encode('o', { p: '2sk012hj16', s: SAFARI });
-  const ans = await Q.encode('a', { p: '2sk012hj16', s: CHROME });
-  for (const bad of ['e2.o.' + code.slice(5), 'e1.x.' + code.slice(5), 'e1.a.' + code.slice(5), 'e1.o.' + ans.slice(5),
-    code.slice(0, 40), code + 'AAAA', 'e1.o.!!!!', 'https://example.org/', 'hello', '']) {
+  for (const bad of [code.slice(0, 60), code.slice(0, -3), code + '000', '9' + code, 'see ' + code + ' thanks',
+    'e1.o.nZPLbtswEEV', 'https://example.org/', 'hello', '']) {
     await assert.rejects(Q.decode(bad), /not a pairing code/, bad.slice(0, 24));
   }
   await assert.rejects(Q.encode('o', { p: '../etc', s: SAFARI }));
