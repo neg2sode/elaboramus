@@ -188,8 +188,9 @@
         }
         if (link.client) return;     // a repeated hello
         // Say hello again once, in case ours went out before they were listening.
-        sendRaw(link, { type: 'hello', page, v: VERSION, client, name });
+        sendRaw(link, hello());
         link.client = msg.client;
+        if (typeof msg.title === 'string' && msg.title.trim() && opt.onTitle) opt.onTitle(msg.title.trim().slice(0, 200));
         link.name = typeof msg.name === 'string' ? msg.name.slice(0, 40) : '';
         sendSheet(link);
         announcePeers();
@@ -241,11 +242,14 @@
       announcePeers();
     }
 
+    // hello: version, this device, its name tag, and the page's name.
+    const hello = () => ({ type: 'hello', page, v: VERSION, client, name, title: opt.title ? opt.title() : undefined });
+
     // ---------- links ----------
     function connect(transport) {
       const link = { t: transport, self: client, client: null, name: '', peers: [], dead: false, pending: new Map(), drainT: 0, frags: new Map(), early: [], refused: false };
       links.add(link);
-      sendRaw(link, { type: 'hello', page, v: VERSION, client, name });
+      sendRaw(link, hello());
       return {
         receive: msg => receive(link, msg),
         closed: () => close(link),

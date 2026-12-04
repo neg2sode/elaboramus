@@ -52,6 +52,8 @@
       onChange: applyPeer, onLive: peerLive,
       onPeers: list => ui().peersChanged && ui().peersChanged(list),
       onFull: () => ui().toast('This page is full (4 of 4)'),
+      title: () => (rec && !rec.joined ? rec.name : undefined),
+      onTitle: t => { if (rec && rec.joined) adoptName(t); },
     });
     rebuild();
     C.setView(r.view);
@@ -350,11 +352,20 @@
     await S.updatePage(id, r => { r.thumb = blob; r.thumbKey = key; });
   }
 
+  // A page joined from a pairing code takes the name the other device gives it.
+  async function adoptName(name) {
+    if (!rec) return;
+    rec.name = name; delete rec.joined;
+    await S.updatePage(rec.id, r => { r.name = name; delete r.joined; });
+    ui().refresh();
+  }
+
   async function rename(name) {
     if (!rec) return;
     name = name.trim().slice(0, 200) || 'Untitled';
     rec.name = name;
-    await S.updatePage(rec.id, r => { r.name = name; });
+    delete rec.joined;
+    await S.updatePage(rec.id, r => { r.name = name; delete r.joined; });
     ui().refresh();
   }
 

@@ -411,9 +411,9 @@
   }
 
   async function doRoute() {
-    // A pairing link: #pair=e1.o.… or e1.a.…
-    if (location.hash.startsWith('#pair=')) {
-      const code = location.hash.slice(6);
+    // A pairing link: #p=e1.o.… or e1.a.… (or the older #pair=)
+    if (/^#(p|pair)=/.test(location.hash)) {
+      const code = location.hash;
       const cur = P.current();
       history.replaceState(null, '', cur ? '#/page/' + cur.id : '#/');
       setTimeout(() => Elab.pair.handleCode(code), 0);

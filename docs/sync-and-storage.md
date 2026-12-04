@@ -39,7 +39,7 @@ Both:         direct WebRTC data channel open; the relay is no longer used
 
 **The relay.** A public WebSocket publish-and-subscribe service, used through one small module (`relay.js`) with three functions: `join(channel)`, `publish(message)` and `onMessage(fn)`. Which public service to use is an open question; the module keeps it swappable. Messages are a few kilobytes and expire after a minute.
 
-**QR fallback.** If the relay can't be reached within 5 s, the page menu offers the two-scan flow from the design (`Pair.dc.html`, `Scan.dc.html`): the device on the page shows its offer as a QR code, the new device scans it and shows its answer, and the first device scans that. The offer and answer are deflated with `CompressionStream` and base64url-encoded, with the prefixes `e1.o.` and `e1.a.`. The offer is `{ p: page id, n: page name, s: SDP }` and the answer `{ p, s }`; the SDP keeps only what a data channel needs (no TCP candidates or media extras), so a code is about 600 characters, a QR code of roughly 80 modules. Copy link gives `https://<site>/#pair=<code>`, and the camera screen can paste one instead. In this mode the first device acts as the hub and forwards messages between the others. Until milestone 7, the page menu offers Draw together (show a code) and Scan a code directly, and Home has Join (scan).
+**QR fallback.** If the relay can't be reached within 5 s, the page menu offers the two-scan flow from the design (`Pair.dc.html`, `Scan.dc.html`): the device on the page shows its offer as a QR code, the new device scans it and shows its answer, and the first device scans that. The offer and answer travel as links, `https://<site>/#p=e1.o.<data>` and `…#p=e1.a.<data>`, so the system camera can open them too; the link is also shown as text under the QR code. `<data>` is base64url of a compact binary form (changed Dec 4, 2026, from deflated JSON, which made codes too dense to scan): the page id, the ICE username fragment and password, the DTLS sha-256 fingerprint, the DTLS role, and up to 8 UDP candidates (host IPv4, IPv6 or mDNS name, or server-reflexive IPv4 or IPv6, with port). Everything else in the SDP is the same for every Elaboramus data channel and is rebuilt on arrival. A link is about 200 characters, a QR code of about 53 modules. The page's name comes in `hello` (`title`): a page joined from a code is called "Shared page" until then. In this mode the first device acts as the hub and forwards messages between the others. Until milestone 7, the page menu offers Draw together (show a code) and Scan a code directly, and Home has Join (scan).
 
 **Networks.** Devices on the same Wi-Fi usually connect directly. Guest and office Wi-Fi often keep devices apart; a phone hotspot works. There is no TURN relay, so a network that blocks both direct routes can't connect, and the page says: "Couldn't connect. Use the same Wi-Fi, or a phone hotspot."
 
@@ -66,7 +66,7 @@ Every message is one JSON object with a `type` and the `page` id, under 16 KB. A
 
 | `type` | Fields | Sent when |
 | --- | --- | --- |
-| `hello` | `v`, `client`, `name` | The channel opens |
+| `hello` | `v`, `client`, `name`, `title` (the page's name) | The channel opens |
 | `peers` | `clients` | After `hello`, and whenever a link opens or closes |
 | `sheet` | `strokes` (a slice), `gone`, `last` | After `hello`, by both sides |
 | `begin` | `id`, `c`, `w`, `p` (first point) | The pen goes down |
