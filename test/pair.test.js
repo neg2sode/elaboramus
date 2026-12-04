@@ -94,3 +94,10 @@ test('pairing codes: other text and broken codes are rejected', async () => {
   await assert.rejects(Q.encode('o', { p: '../etc', s: SAFARI }));
   await assert.rejects(Q.encode('o', { p: '2sk012hj16', s: SAFARI.replace('sha-256', 'sha-1') }), /unsupported/);
 });
+
+test('short codes: six digits, alone, spaced, dashed or at the end of a link', () => {
+  for (const t of ['482917', '482 917', '482-917', ' 482917\n', SITE + '482917', 'http://127.0.0.1:8765/#482917', '482917.']) {
+    assert.equal(Q.shortCode(t), '482917', JSON.stringify(t));
+  }
+  for (const t of ['48291', '4829170', '48 29 17', 'abc482917', SITE + '4829', '', 'hello']) assert.equal(Q.shortCode(t), null, JSON.stringify(t));
+});

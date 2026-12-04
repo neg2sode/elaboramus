@@ -62,7 +62,7 @@ Each screen has a matching board in `design/` (one HTML file each; read the mark
 
 1. **Page menu.** A grid icon. Shows a 6 px `accent` dot in its top-right corner while anyone else is connected (no count). Opens the page menu.
 2. **Pen.** A pen icon with a short bar in the active pen's colour. Tap to switch to the pen; tap again while it's selected to open the pen panel.
-3. **Eraser.** One tap to switch.
+3. **Eraser.** One tap to switch; tap again for its settings: **Stroke** (removes whole strokes it touches, the default) or **Area** (removes only the ink under it, in three sizes, with a ring showing where it erases). The Pencil's eraser end always removes whole strokes.
 
 The toolbar dims to 35% opacity while drawing, as in Paper today.
 

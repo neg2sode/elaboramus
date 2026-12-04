@@ -3,10 +3,10 @@
    layer, other tabs' and people's live strokes, the selection overlay, and
    off-screen renders for thumbnails and export.
 
-   Translucent strokes: a stroke is drawn as many short round-capped pieces,
-   whose overlaps would darken at every joint. So a translucent stroke is drawn
-   solid on a scratch canvas and composited once at its opacity, and the live
-   stroke is drawn solid on its own layer whose CSS opacity is the pen's. */
+   Translucent strokes: every finished stroke is a single path, filled or
+   stroked once at its opacity, so it never darkens where pieces meet. The live
+   stroke is drawn solid, a piece at a time, on its own layer whose CSS opacity
+   is the pen's. */
 (function () {
   'use strict';
   const M = Elab.model;
@@ -15,12 +15,13 @@
   const ZOOM_MIN = 1, ZOOM_MAX = 6;
   const LIVE_TTL = 4000;           // a live stroke with no news for this long is dropped
 
-  let cv, ctx, lv, lctx, scratch, sctx, sc, space;
+  let cv, ctx, lv, lctx, sc, space;
   let W = 0, H = 0, DPR = 1;
   let zoom = 1, s = 1, cw = M.PAGE_W;   // s: CSS px per page unit; cw: page width in CSS px
   let list = [], live = null, bottom = 0;
   const others = new Map();             // live strokes from other tabs or people: id -> {c, w, p, at}
   let overlay = null;                   // selection, lasso and space preview (select.js)
+  let eraser = null;                    // the area eraser's ring while it erases: {x, y, r} in page units
   const renderHooks = [];
   let pageColor = '#f7f7f7', subColor = '#636366', raisedColor = '#fcfcfc', lineColor = 'rgba(0,0,0,.08)', dark = false;
   const tags = new Map();               // name tags fading after a partner lifts the pen: id -> {name, x, y, until}
@@ -30,7 +31,6 @@
   function init(canvas, liveCanvas, scroller, spacer) {
     cv = canvas; ctx = cv.getContext('2d');
     lv = liveCanvas; lctx = lv.getContext('2d');
-    scratch = document.createElement('canvas'); sctx = scratch.getContext('2d');
     sc = scroller; space = spacer;
     readTheme();
     resize();
@@ -84,7 +84,7 @@
     const v = getView();
     DPR = window.devicePixelRatio || 1;
     W = innerWidth; H = innerHeight;
-    for (const c of [cv, lv, scratch]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    for (const c of [cv, lv]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
     for (const c of [cv, lv]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
     layout();
     place(v.x * s, v.y * s);
@@ -172,57 +172,86 @@
     ctx.restore();
   }
 
-  // A stroke is drawn as: head line, smoothed quadratic pieces, tail line.
-  function line(g, st, x1, y1, x2, y2, pr) {
-    g.lineWidth = M.widthAt(st, pr);
-    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+  // ---------- stroke paths ----------
+  // Each finished stroke keeps its path (in page units) until it changes, so
+  // scrolling and zooming only fill paths. A pen without pressure is one
+  // round-capped line; with pressure, the exact outline of circles along the
+  // centre line (model.js), filled once. Either way a translucent stroke
+  // paints every pixel once, so it never darkens where it crosses itself.
+  function pathSink(path) {
+    return {
+      band(...v) { path.moveTo(v[0], v[1]); for (let i = 2; i < 12; i += 2) path.lineTo(v[i], v[i + 1]); path.closePath(); },
+      circle(x, y, r) { path.moveTo(x + r, y); path.arc(x, y, r, 0, Math.PI * 2); path.closePath(); },
+      poly(v) { path.moveTo(v[0], v[1]); for (let i = 2; i < v.length; i += 2) path.lineTo(v[i], v[i + 1]); path.closePath(); },
+    };
   }
-  function head(g, st) { const p = st.p; line(g, st, p[0], p[1], (p[0] + p[3]) / 2, (p[1] + p[4]) / 2, p[2]); }
-  function piece(g, st, k) {
-    const p = st.p, i = k * 3;
-    g.lineWidth = M.widthAt(st, p[i + 2]);
-    g.beginPath();
-    g.moveTo((p[i - 3] + p[i]) / 2, (p[i - 2] + p[i + 1]) / 2);
-    g.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 3]) / 2, (p[i + 1] + p[i + 4]) / 2);
-    g.stroke();
+  // The centre line of a uniform stroke, pieces [k0, k1).
+  function centreLine(path, st, k0, k1) {
+    const p = st.p, n = p.length / 3;
+    const mx = i => (p[i * 3] + p[i * 3 + 3]) / 2, my = i => (p[i * 3 + 1] + p[i * 3 + 4]) / 2;
+    for (let k = k0; k < k1; k++) {
+      if (k === 0) { path.moveTo(p[0], p[1]); path.lineTo(mx(0), my(0)); }
+      else {
+        if (k === k0) path.moveTo(mx(k - 1), my(k - 1));
+        if (k === n - 1) path.lineTo(p[k * 3], p[k * 3 + 1]);
+        else path.quadraticCurveTo(p[k * 3], p[k * 3 + 1], mx(k), my(k));
+      }
+    }
   }
-  function tail(g, st) {
-    const p = st.p, i = p.length - 3;
-    line(g, st, (p[i - 3] + p[i]) / 2, (p[i - 2] + p[i + 1]) / 2, p[i], p[i + 1], p[i + 2]);
-  }
-  function dot(g, st) {
-    const p = st.p;
-    g.beginPath(); g.arc(p[0], p[1], M.widthAt(st, p[2]) / 2, 0, Math.PI * 2); g.fill();
-  }
-  function solid(g, st, done, color) {
-    g.strokeStyle = g.fillStyle = color;
-    g.lineCap = g.lineJoin = 'round';
+  // { path, line: width or 0 for a filled outline }, cached per stroke object
+  // (strokes are replaced, never changed, except live ones, which grow).
+  const paths = new WeakMap();
+  function strokePath(st) {
     const n = st.p.length / 3;
-    if (n === 1) { if (done) dot(g, st); return; }
-    head(g, st);
-    for (let k = 1; k < n - 1; k++) piece(g, st, k);
-    if (done) tail(g, st);
+    const hit = paths.get(st);
+    if (hit && hit.n === st.p.length && hit.w === st.w) return hit;
+    const path = new Path2D();
+    let line = 0;
+    if (n > 1 && M.uniform(st)) {
+      line = M.widthAt(st, st.p[2]);
+      centreLine(path, st, 0, n);
+    } else {
+      M.outline(M.sampleStroke(st), pathSink(path));
+    }
+    const sp = { path, line, n: st.p.length, w: st.w };
+    paths.set(st, sp);
+    return sp;
+  }
+  function paint(g, sp, color) {
+    if (sp.line) {
+      g.strokeStyle = color; g.lineWidth = sp.line; g.lineCap = g.lineJoin = 'round';
+      g.stroke(sp.path);
+    } else {
+      g.fillStyle = color;
+      g.fill(sp.path);
+    }
   }
 
-  // Draw a finished stroke on g. A translucent one goes through the scratch
-  // canvas `sg` (same size as g's canvas) and is composited once.
-  function drawStroke(g, sg, st) {
+  // Draw a finished stroke on g, at its opacity.
+  function drawStroke(g, st) {
     const col = show(st.c), a = alphaOf(col);
-    if (a >= 0.999) { solid(g, st, true, col); return; }
-    const T = g.getTransform(), b = st.b || (st.b = M.bbox(st));
-    const W2 = sg.canvas.width, H2 = sg.canvas.height;
-    const x0 = Math.max(0, Math.floor(T.a * b[0] + T.e)), y0 = Math.max(0, Math.floor(T.d * b[1] + T.f));
-    const x1 = Math.min(W2, Math.ceil(T.a * b[2] + T.e)), y1 = Math.min(H2, Math.ceil(T.d * b[3] + T.f));
-    if (x1 <= x0 || y1 <= y0) return;
-    sg.setTransform(1, 0, 0, 1, 0, 0);
-    sg.clearRect(x0, y0, x1 - x0, y1 - y0);
-    sg.setTransform(T);
-    solid(sg, st, true, col.slice(0, 7));
-    g.save();
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.globalAlpha = a;
-    g.drawImage(sg.canvas, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
-    g.restore();
+    const sp = strokePath(st);
+    if (a >= 0.999) { paint(g, sp, col.slice(0, 7)); return; }
+    const was = g.globalAlpha;
+    g.globalAlpha = was * a;
+    paint(g, sp, col.slice(0, 7));
+    g.globalAlpha = was;
+  }
+
+  // Pieces [k0, k1) of the live stroke, solid, on its own layer (whose CSS
+  // opacity is the pen's).
+  function livePieces(g, st, k0, k1, color) {
+    if (k1 <= k0) return;
+    const path = new Path2D();
+    if (M.uniform(st)) {
+      centreLine(path, st, k0, k1);
+      g.strokeStyle = color; g.lineWidth = M.widthAt(st, st.p[2]); g.lineCap = g.lineJoin = 'round';
+      g.stroke(path);
+    } else {
+      M.outline(M.sampleStroke(st, k0, k1), pathSink(path), true);
+      g.fillStyle = color;
+      g.fill(path);
+    }
   }
 
   const pageTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, DPR * left(), -DPR * sc.scrollTop);
@@ -238,20 +267,27 @@
     const ov = overlay, lifted = ov && ov.ids && (ov.dx || ov.dy) ? ov.ids : null;
     for (const st of list) {
       if (lifted && lifted.has(st.id)) continue;
-      if (visible(st.b, 0, 0)) drawStroke(ctx, sctx, st);
+      if (visible(st.b, 0, 0)) drawStroke(ctx, st);
     }
     // A selection being moved, or the page below an added space, drawn where it will land.
     if (lifted) {
       ctx.translate(ov.dx, ov.dy);
-      for (const st of list) if (lifted.has(st.id) && visible(st.b, ov.dx, ov.dy)) drawStroke(ctx, sctx, st);
+      for (const st of list) if (lifted.has(st.id) && visible(st.b, ov.dx, ov.dy)) drawStroke(ctx, st);
       pageTransform(ctx);
     }
     const now = performance.now();
     for (const [id, st] of others) {
       if (now - st.at > LIVE_TTL) { others.delete(id); continue; }
-      if (st.p.length) { st.b = M.bbox(st); drawStroke(ctx, sctx, st); }
+      if (st.p.length) { st.b = M.bbox(st); drawStroke(ctx, st); }
     }
     if (ov) drawOverlay(ov);
+    if (eraser) {
+      ctx.save();
+      ctx.lineWidth = 1.2 / s;
+      ctx.strokeStyle = subColor;
+      ctx.beginPath(); ctx.arc(eraser.x, eraser.y, eraser.r, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
     for (const st of others.values()) {
       const n = st.p.length;
       if (st.name && n >= 3) drawTag(st.name, st.p[n - 3], st.p[n - 2], 1);
@@ -268,7 +304,10 @@
     lctx.clearRect(0, 0, lv.width, lv.height);
     if (live && live.p.length) {
       pageTransform(lctx);
-      solid(lctx, live, false, show(live.c).slice(0, 7));
+      const n = live.p.length / 3;
+      // Everything settled so far: every piece but the tail (a lone point is a dot).
+      livePieces(lctx, live, 0, n === 1 ? 1 : n - 1, show(live.c).slice(0, 7));
+      live.drawn = n === 1 ? 0 : n - 1;
     }
     for (const fn of renderHooks) fn();
   }
@@ -278,14 +317,14 @@
     raf = requestAnimationFrame(() => { raf = 0; render(); });
   }
 
-  // Paint only the newly settled piece of the live stroke.
+  // Paint only the newly settled pieces of the live stroke.
   function paintLive() {
     if (!live) return;
+    const n = live.p.length / 3, from = live.drawn || 0;
+    if (n < 2 || n - 1 <= from) return;
     pageTransform(lctx);
-    lctx.strokeStyle = lctx.fillStyle = show(live.c).slice(0, 7);
-    lctx.lineCap = lctx.lineJoin = 'round';
-    const k = live.p.length / 3;
-    if (k === 2) head(lctx, live); else if (k > 2) piece(lctx, live, k - 2);
+    livePieces(lctx, live, from, n - 1, show(live.c).slice(0, 7));
+    live.drawn = n - 1;
   }
 
   // ---------- selection overlay ----------
@@ -326,17 +365,14 @@
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(M.PAGE_W * k));
     c.height = Math.max(1, Math.round(h * k));
-    const s2 = document.createElement('canvas');
-    s2.width = c.width; s2.height = c.height;
-    const g = c.getContext('2d'), sg = s2.getContext('2d');
+    const g = c.getContext('2d');
     g.fillStyle = pageColor;
     g.fillRect(0, 0, c.width, c.height);
     g.setTransform(k, 0, 0, k, 0, -y0 * k);
     for (const st of strokes) {
       const b = st.b || (st.b = M.bbox(st));
-      if (b[1] < y0 + h && b[3] > y0) drawStroke(g, sg, st);
+      if (b[1] < y0 + h && b[3] > y0) drawStroke(g, st);
     }
-    s2.width = s2.height = 0;
     return c;
   }
 
@@ -365,6 +401,7 @@
     init, readTheme, show, render, schedule,
     getView, setView, zoomTo, toPage, toScreen,
     setList, setLive, paintLive, setOther, clearOthers, setOverlay,
+    setEraser(e) { eraser = e; schedule(); },
     onRender: fn => renderHooks.push(fn),
     renderRegion, inkBottom, thumbnail,
     isDark: () => dark,

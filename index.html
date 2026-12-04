@@ -10,7 +10,31 @@
 <meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1a1a" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <title>Elaboramus</title>
+<!-- Light and dark follow the system (docs/DARK-MODE.md). The right page
+     colour from the first paint, before the stylesheet arrives. -->
+<style>
+  html { background: #f7f7f7; }
+  @media (prefers-color-scheme: dark) { html { background: #1a1a1a; } }
+</style>
+<!-- Dark Reader: step aside only while our own dark palette is on screen, so
+     in light mode a reader who wants it dark can still have that. -->
+<script>
+  (function () {
+    var lock = document.createElement('meta');
+    lock.name = 'darkreader-lock';
+    var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    function sync() {
+      var want = mq ? mq.matches : false;
+      if (want && !lock.isConnected) document.head.appendChild(lock);
+      else if (!want && lock.isConnected) lock.remove();
+    }
+    sync();
+    if (mq && mq.addEventListener) mq.addEventListener('change', sync);
+    else if (mq && mq.addListener) mq.addListener(sync);
+  })();
+</script>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body class="at-home">
@@ -41,7 +65,7 @@
   <button id="menu-btn" aria-label="Page menu" aria-expanded="false" aria-controls="menu" title="Page menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg><span id="live-dot" aria-hidden="true" hidden></span></button>
   <span class="sep" aria-hidden="true"></span>
   <button id="pen" class="on" aria-pressed="true" aria-expanded="false" aria-controls="panel" aria-label="Pen. Tap again for pen settings" title="Pen (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/><path d="M14 7l3 3"/></svg><span id="pen-bar" aria-hidden="true"></span></button>
-  <button id="eraser" aria-pressed="false" aria-label="Eraser" title="Eraser (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19.5L3.9 14.9a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-8.6 8.6z"/><path d="M8.5 19.5H20"/><path d="M7.5 9l7.5 7.5"/></svg></button>
+  <button id="eraser" aria-pressed="false" aria-expanded="false" aria-controls="eraser-panel" aria-label="Eraser. Tap again for eraser settings" title="Eraser (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19.5L3.9 14.9a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-8.6 8.6z"/><path d="M8.5 19.5H20"/><path d="M7.5 9l7.5 7.5"/></svg></button>
 </nav>
 
 <div id="panel-wrap" hidden>
@@ -69,6 +93,14 @@
       <span id="foot-hint"></span>
     </div>
   </div>
+</div>
+
+<div id="eraser-panel" role="dialog" aria-label="Eraser" hidden>
+  <div id="erase-mode" class="seg" role="radiogroup" aria-label="Erase">
+    <button type="button" role="radio" data-m="stroke">Stroke</button>
+    <button type="button" role="radio" data-m="area">Area</button>
+  </div>
+  <div id="erase-sizes" role="radiogroup" aria-label="Size"></div>
 </div>
 
 <div id="menu" role="dialog" aria-label="Page menu" hidden>
@@ -127,6 +159,7 @@
       <button id="pair-close" type="button" aria-label="Cancel pairing"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div id="pair-qr" class="qr" role="img" aria-label="Pairing code"></div>
+    <p id="pair-code" aria-label="Code" hidden></p>
     <p id="pair-raw" hidden></p>
     <div id="pair-page" class="pair-page"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/></svg>Sharing <strong id="pair-name"></strong></div>
     <ol id="pair-steps"></ol>
@@ -151,7 +184,7 @@
     <p id="scan-msg" hidden></p>
   </div>
   <div class="scan-bottom">
-    <button id="scan-paste" type="button"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Paste a link instead</button>
+    <button id="scan-paste" type="button"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Type a code</button>
   </div>
 </div>
 
@@ -173,6 +206,7 @@
 <script src="js/page.js"></script>
 <script src="js/select.js"></script>
 <script src="js/files.js"></script>
+<script src="js/relay.js"></script>
 <script src="js/pair-qr.js"></script>
 <script src="js/input.js"></script>
 <script src="js/ui.js"></script>

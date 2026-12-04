@@ -40,8 +40,129 @@ test('order: by t, then by id', () => {
   assert.deepEqual(list.map(s => s.id), ['z:1', 'a:9', 'b:1']);
 });
 
-test('roundPoints: 0.1 for x and y, 0.001 for pressure clamped to 0.05..1', () => {
-  assert.deepEqual(M.roundPoints([1.234, 5.678, 0.12345, 3, 4, 0.01, 3, 4, 1.4]), [1.2, 5.7, 0.123, 3, 4, 0.05, 3, 4, 1]);
+test('roundPoints: 0.01 for x and y, 0.001 for pressure clamped to 0.05..1', () => {
+  assert.deepEqual(M.roundPoints([1.2345, 5.678, 0.12345, 3, 4, 0.01, 3, 4, 1.4]), [1.23, 5.68, 0.123, 3, 4, 0.05, 3, 4, 1]);
+});
+
+// ---------- stroke geometry ----------
+// Winding number of point (x, y) for the shapes an outline emits, as a canvas
+// nonzero fill would count them (arcs as fine polygons).
+function shapes(q, round) {
+  const polys = [];
+  const poly = v => { const out = []; for (let i = 0; i < v.length; i += 2) out.push([v[i], v[i + 1]]); polys.push(out); };
+  const arc = (x, y, r, a0, a1, from) => { const pts = from ? [from] : []; const m = Math.max(8, Math.ceil((a1 - a0) * 40)); for (let i = 0; i <= m; i++) { const a = a0 + (a1 - a0) * i / m; pts.push([x + r * Math.cos(a), y + r * Math.sin(a)]); } return pts; };
+  M.outline(q, {
+    band: (...v) => polys.push([0, 2, 4, 6, 8, 10].map(i => [v[i], v[i + 1]])),
+    circle: (x, y, r) => polys.push(arc(x, y, r, 0, Math.PI * 2)),
+    poly,
+  }, round);
+  return polys;
+}
+const area = poly => { let a = 0; for (let i = 0; i < poly.length; i++) { const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length]; a += x0 * y1 - x1 * y0; } return a / 2; };
+function winding(polys, x, y) {
+  let w = 0;
+  for (const poly of polys) for (let i = 0; i < poly.length; i++) {
+    const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length];
+    const side = (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0);
+    if (y0 <= y) { if (y1 > y && side > 0) w++; } else if (y1 <= y && side < 0) w--;
+  }
+  return w;
+}
+// Distance from (x, y) to the true ink: the union of circles along the samples.
+function inkDist(q, x, y) {
+  let best = Infinity;
+  for (let i = 0; i + 3 < q.length; i += 3) {
+    const [ax, ay, ar, bx, by, br] = q.slice(i, i + 6);
+    for (let k = 0; k <= 40; k++) { const t = k / 40; best = Math.min(best, Math.hypot(x - (ax + (bx - ax) * t), y - (ay + (by - ay) * t)) - (ar + (br - ar) * t)); }
+  }
+  if (q.length === 3) best = Math.hypot(x - q[0], y - q[1]) - q[2];
+  return best;
+}
+
+test('outline: every shape winds the same way, so one fill paints their union once', () => {
+  const s = S('a:1', 1, { w: 6, p: [0, 0, 0.1, 20, 5, 0.9, 25, 30, 0.4, 0, 32, 1, 3, 3, 0.2, 40, 0, 0.6] });
+  for (const round of [false, true]) {
+    const polys = shapes(M.sampleStroke(s), round);
+    assert.ok(polys.length > 2);
+    for (const poly of polys) assert.ok(area(poly) > 0, 'positive winding');
+  }
+});
+
+test('outline: covers exactly the ink, through sharp corners and changing widths', () => {
+  const cases = [
+    [0, 0, 0.1, 20, 5, 0.9, 25, 30, 0.4, 0, 32, 1, 3, 3, 0.2, 40, 0, 0.6],   // loops back on itself
+    [0, 0, 0.5, 50, 0, 0.5, 0, 1, 0.5],                                      // hairpin
+    [0, 0, 0.05, 1, 0, 1, 2, 0, 0.05, 30, 0, 1],                             // width jumps over short steps
+    [10, 10, 0.7],                                                           // a dot
+  ];
+  for (const p of cases) {
+    const s = S('a:1', 1, { w: 8, p });
+    const q = M.sampleStroke(s);
+    for (const mode of [false, true]) {
+    const polys = shapes(q, mode);
+    const b = M.bbox(s);
+    let bad = 0, n = 0;
+    for (let x = b[0]; x <= b[2]; x += 0.37) for (let y = b[1]; y <= b[3]; y += 0.41) {
+      const d = inkDist(q, x, y);
+      if (Math.abs(d) < 0.15) continue;                // on the edge: polygons approximate arcs
+      n++;
+      if ((winding(polys, x, y) !== 0) !== (d < 0)) bad++;
+    }
+    assert.ok(n > 100);
+    assert.equal(bad, 0, (mode ? 'live' : 'finished') + ': points wrongly in or out for ' + p.slice(0, 6));
+    }
+  }
+});
+
+test('outline: random jagged and smooth strokes are covered exactly, finished and live', () => {
+  let seed = 11; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 12; k++) {
+    const p = []; let x = 0, y = 0, a = 0;
+    for (let i = 0; i < 10; i++) {
+      a += k % 2 ? (r() - 0.5) * 3 : (r() - 0.5) * 0.6;
+      const step = k % 2 ? r() * 6 : 0.5 + r() * 2;
+      x += Math.cos(a) * step; y += Math.sin(a) * step;
+      p.push(+x.toFixed(2), +y.toFixed(2), +(0.05 + r() * 0.95).toFixed(3));
+    }
+    const s = S('a:1', 1, { w: 2 + r() * 8, p }), q = M.sampleStroke(s), b = M.bbox(s);
+    for (const mode of [false, true]) {
+      const polys = shapes(q, mode);
+      let bad = 0;
+      for (let X = b[0]; X <= b[2]; X += 0.53) for (let Y = b[1]; Y <= b[3]; Y += 0.59) {
+        const d = inkDist(q, X, Y);
+        if (Math.abs(d) >= 0.15 && (winding(polys, X, Y) !== 0) !== (d < 0)) bad++;
+      }
+      assert.equal(bad, 0, 'stroke ' + k + (mode ? ' live' : ' finished'));
+    }
+  }
+});
+
+test('area eraser: a circle across the middle leaves two pieces outside it', () => {
+  const s = S('a:1', 1, { w: 2, p: [0, 0, 0.5, 100, 0, 0.5] });
+  const parts = M.cutStroke(s, 50, 0, 9);               // reaches 9 + 1 = 10 either side
+  assert.equal(parts.length, 2);
+  assert.deepEqual(parts[0], [0, 0, 0.5, 40, 0, 0.5]);
+  assert.deepEqual(parts[1], [60, 0, 0.5, 100, 0, 0.5]);
+  assert.equal(M.cutStroke(s, 50, 30, 9), null, 'a miss changes nothing');
+  assert.deepEqual(M.cutStroke(s, 50, 0, 200), [], 'a big circle takes it all');
+  assert.deepEqual(M.cutStroke(s, 0, 0, 5), [[6, 0, 0.5, 100, 0, 0.5]], 'trims an end');
+});
+
+test('area eraser: pressure is interpolated at the cut, and crumbs are dropped', () => {
+  const s = S('a:1', 1, { w: 2, p: [0, 0, 0.2, 10, 0, 0.6, 20, 0, 1] });
+  const parts = M.cutStroke(s, 10, 0, 4);
+  assert.deepEqual(parts, [[0, 0, 0.2, 5, 0, 0.4], [15, 0, 0.8, 20, 0, 1]]);
+  assert.deepEqual(M.cutStroke(s, 10, 0, 9.95), [], 'leftovers under 0.2 units go');
+  assert.deepEqual(M.cutStroke(S('a:2', 1, { p: [5, 5, 0.5] }), 5, 6, 2), []);
+});
+
+test('sampleStroke: the centre line runs through the first and last points', () => {
+  const s = S('a:1', 1, { p: [0, 0, 0.5, 10, 10, 0.5, 20, 0, 0.5, 30, 10, 0.5] });
+  const q = M.sampleStroke(s);
+  assert.deepEqual(q.slice(0, 2), [0, 0]);
+  assert.deepEqual(q.slice(-3, -1), [30, 10]);
+  assert.ok(M.uniform(s));
+  assert.ok(!M.uniform(S('a:2', 1, { p: [0, 0, 0.5, 1, 1, 0.6] })));
 });
 
 test('hits: a stroke is hit near its path and missed far away', () => {

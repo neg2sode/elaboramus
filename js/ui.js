@@ -27,6 +27,9 @@
   let tool = 'pen', pens = defaultPens(), penIx = 0, slots = defaultSlots();
   let inputMode = 'finger', pencilPrompted = false, undoHinted = false, client = '';
   let fineOpen = false;
+  // The eraser: whole strokes, or only the ink under it (three sizes, CSS px radius).
+  const ERASE_SIZES = [{ name: 'Small', r: 6 }, { name: 'Medium', r: 14 }, { name: 'Large', r: 28 }];
+  let eraseMode = 'stroke', eraseSize = 1;
   const pen = () => pens[penIx] || pens[0];
   const atHome = () => document.body.classList.contains('at-home');
 
@@ -34,8 +37,39 @@
   function setTool(t) {
     tool = t;
     if (t !== 'pen') closePanel();
+    if (t !== 'eraser') closeEraser();
     refresh();
   }
+
+  // ---------- eraser panel ----------
+  const eraserOpen = () => !$('eraser-panel').hidden;
+  function openEraser() {
+    closeMenu(); closePanel();
+    renderEraser();
+    $('eraser-panel').hidden = false;
+    $('eraser').setAttribute('aria-expanded', 'true');
+  }
+  function closeEraser() {
+    $('eraser-panel').hidden = true;
+    $('eraser').setAttribute('aria-expanded', 'false');
+  }
+  function renderEraser() {
+    for (const b of document.querySelectorAll('#erase-mode button')) b.setAttribute('aria-checked', String(b.dataset.m === eraseMode));
+    const sizes = $('erase-sizes');
+    sizes.hidden = eraseMode !== 'area';
+    sizes.replaceChildren(...ERASE_SIZES.map((z, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(i === eraseSize));
+      b.setAttribute('aria-label', z.name);
+      const d = Math.min(40, z.r * 1.4 + 4);
+      b.innerHTML = `<span style="width:${d}px;height:${d}px"></span>`;
+      b.addEventListener('click', () => { eraseSize = i; saveEraser(); renderEraser(); });
+      return b;
+    }));
+  }
+  function saveEraser() { saveKv('eraser', { mode: eraseMode, size: eraseSize }); }
   function selectPen(ix) {
     if (!pens[ix]) return;
     penIx = ix; tool = 'pen';
@@ -64,7 +98,7 @@
   // ---------- pen panel ----------
   const panelOpen = () => !$('panel-wrap').hidden;
   function openPanel() {
-    closeMenu();
+    closeMenu(); closeEraser();
     fineOpen = false;
     renderPanel();
     $('panel-wrap').hidden = false;
@@ -411,8 +445,8 @@
   }
 
   async function doRoute() {
-    // A pairing link: #<digits> (or #p=<digits>)
-    if (/^#(p=)?\d{100,}$/.test(location.hash)) {
+    // A pairing link: #482917 (a short code), or #<digits> / #p=<digits> (QR fallback)
+    if (/^#(\d{6}|(p=)?\d{100,})$/.test(location.hash)) {
       const code = location.hash;
       const cur = P.current();
       history.replaceState(null, '', cur ? '#/page/' + cur.id : '#/');
@@ -425,6 +459,7 @@
     if (cur && cur.id === want) { showPage(); return; }
     closeMenu();
     closePanel();
+    closeEraser();
     closeTapMenu();
     X.end();
     if (cur) { if (Elab.pair.busy()) Elab.pair.cancel(); await P.close(); peersChanged([]); }
@@ -452,7 +487,7 @@
   // ---------- page menu ----------
   const menuOpen = () => !$('menu').hidden;
   function openMenu() {
-    closePanel();
+    closePanel(); closeEraser();
     $('m-paste').disabled = !X.canPaste();
     $('menu').hidden = false;
     $('menu-btn').setAttribute('aria-expanded', 'true');
@@ -514,7 +549,11 @@
       if (tool === 'pen') { panelOpen() ? closePanel() : openPanel(); }
       else setTool('pen');
     });
-    tap($('eraser'), () => setTool('eraser'));
+    tap($('eraser'), () => {
+      if (tool === 'eraser') { eraserOpen() ? closeEraser() : openEraser(); }
+      else setTool('eraser');
+    });
+    for (const b of document.querySelectorAll('#erase-mode button')) tap(b, () => { eraseMode = b.dataset.m; saveEraser(); renderEraser(); });
     $('fine-range').addEventListener('input', e => {
       const w = Math.min(W_MAX, Math.max(W_MIN, Number(e.target.value)));
       pen().w = Math.round(w * 10) / 10;
@@ -573,6 +612,7 @@
       let closed = false;
       if (menuOpen() && !$('menu').contains(t) && !$('menu-btn').contains(t)) { closeMenu(); closed = true; }
       if (panelOpen() && !$('panel-wrap').contains(t) && !$('pen').contains(t)) { closePanel(); closed = true; }
+      if (eraserOpen() && !$('eraser-panel').contains(t) && !$('eraser').contains(t)) { closeEraser(); closed = true; }
       if (tapOpen() && !$('tap-menu').contains(t)) { closeTapMenu(); closed = true; }
       if (colsOpen && !$('sel-colours').contains(t)) { colsOpen = false; placeSelMenu(); }
       if (closed && $('scroller').contains(t)) { e.preventDefault(); e.stopPropagation(); }
@@ -581,6 +621,7 @@
       if (e.key !== 'Escape') return;
       if (menuOpen()) closeMenu();
       if (panelOpen()) closePanel();
+      if (eraserOpen()) closeEraser();
       if (tapOpen()) closeTapMenu();
     });
 
@@ -646,6 +687,12 @@
     inputMode = (await S.kvGet('input')) === 'pencil' ? 'pencil' : 'finger';
     pencilPrompted = !!(await S.kvGet('pencilPrompted'));
     undoHinted = !!(await S.kvGet('undoHinted'));
+    const er = await S.kvGet('eraser');
+    if (er && typeof er === 'object') {
+      eraseMode = er.mode === 'area' ? 'area' : 'stroke';
+      eraseSize = Number.isInteger(er.size) && ERASE_SIZES[er.size] ? er.size : 1;
+    }
+    if (eraserOpen()) renderEraser();
     refresh();
     if (panelOpen()) renderPanel();
   }
@@ -667,7 +714,8 @@
   }
 
   window.Elab.ui = {
-    tool: () => tool, pen, setTool, selectPen, refresh, dim, toast,
+    tool: () => tool, pen, setTool,
+    eraser: () => ({ mode: eraseMode, r: ERASE_SIZES[eraseSize].r }), selectPen, refresh, dim, toast,
     inputMode: () => inputMode, pencilSeen, fingerTap, undo, redo,
     selectionChanged: placeSelMenu,
     peersChanged, goToPage,

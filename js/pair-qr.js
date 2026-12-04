@@ -1,6 +1,11 @@
-/* Elaboramus QR pairing, the fallback when the relay can't be reached
-   (design/Pair.dc.html, design/Scan.dc.html):
+/* Elaboramus pairing (design/Pair.dc.html, design/Scan.dc.html).
 
+   With the relay (relay.js): the device on the page shows a 6-digit code,
+   also as a small QR code of the link <site>/#482917. The other device scans
+   or types it, finds the encrypted offer on the relay, and answers there;
+   the two connect directly. One scan, or six digits typed.
+
+   QR fallback, when the relay can't be reached:
    1. The device on the page shows its WebRTC offer as a QR code.
    2. The other device scans it, opens the page and shows its answer.
    3. The first device scans that, and the two connect directly.
@@ -218,19 +223,27 @@
     }
   }
 
-  const Q = { encode, decode, find };
+  // A 6-digit short code, alone or at the end of a link ("482 917", "482-917", …/#482917).
+  function shortCode(text) {
+    const m = /^(?:[^#\s]*#)?(\d{3})[\s-]?(\d{3})[.,;:!?)\]]*$/.exec(String(text || '').trim());
+    return m ? m[1] + m[2] : null;
+  }
+
+  const Q = { encode, decode, find, shortCode };
   root.Elab = root.Elab || {};
   root.Elab.pair = Q;
   if (typeof module === 'object' && module.exports) { module.exports = Q; return; }
 
   // ---------- browser: the pairing card and the camera ----------
-  const R = Elab.peers, S = Elab.store, P = Elab.page;
+  const R = Elab.peers, S = Elab.store, P = Elab.page, L = Elab.relay;
+  const CODE_MS = 10 * 60 * 1000;     // a short code lives this long
+  const LOOKUP_MS = 8000;             // how long to look for an offer on the relay
   const ui = () => Elab.ui;
   const $ = id => document.getElementById(id);
   const NO_CONNECT = 'Couldn’t connect. Use the same Wi-Fi, or a phone hotspot.';
   const linkFor = code => location.origin + location.pathname + '#' + code;
 
-  let pending = null;        // { role: 'offer' | 'answer', pc, dc?, page, code }
+  let pending = null;        // { role: 'offer' | 'answer' | 'lookup', pc, dc?, page, code, short?, relay?, key?, since? }
   let gen = 0;               // bumps on cancel, so stale async steps stop
 
   // QR code as SVG: dark modules on white, sharp at any size. The digits at
@@ -257,6 +270,9 @@
     $('pair').hidden = false;
     $('pair-raw').textContent = '';
     $('pair-raw').hidden = true;
+    $('pair-code').hidden = true;
+    $('pair-qr').hidden = false;
+    $('pair-copy').hidden = false;
     $('pair-page').hidden = !name;
     $('pair-error').hidden = true;
     $('pair-steps').hidden = false;
@@ -269,6 +285,13 @@
       $('pair-sub').textContent = 'Scan this code with the other iPad, or send it the link.';
       steps([['now', 'They scan this code'], ['later', 'You scan the code on their screen']]);
       $('pair-scan').hidden = false;
+    } else if (role === 'join') {
+      $('pair-title').textContent = 'Joining';
+      $('pair-sub').textContent = '';
+      $('pair-qr').hidden = true;
+      $('pair-copy').hidden = true;
+      steps([['now', 'Finding the other iPad']]);
+      $('pair-scan').hidden = true;
     } else {
       $('pair-title').textContent = 'Almost there';
       $('pair-sub').textContent = 'Let the first iPad scan this code, or send it the link.';
@@ -287,6 +310,19 @@
     $('pair-raw').hidden = false;
     $('pair-copy').disabled = false;
   }
+  // The short code: big digits and a small QR code of the short link.
+  function showShort(code) {
+    pending.short = code;
+    pending.code = code;
+    $('pair-qr').classList.remove('loading');
+    $('pair-qr').innerHTML = qrSvg(linkFor(code));
+    $('pair-code').textContent = code.slice(0, 3) + ' ' + code.slice(3);
+    $('pair-code').hidden = false;
+    $('pair-sub').textContent = 'Scan this with the other iPad, or type the code there under Join.';
+    steps([['now', 'They scan or type this code'], ['later', 'You’re drawing together']]);
+    $('pair-scan').hidden = true;
+    $('pair-copy').disabled = false;
+  }
   function showError(text) {
     $('pair-qr').classList.remove('loading');
     $('pair-error').textContent = text;
@@ -297,6 +333,7 @@
 
   function cancel() {
     gen++;
+    if (pending && pending.relay) pending.relay.close();
     if (pending && pending.pc && !pending.connected) { try { pending.pc.close(); } catch (e) {} }
     pending = null;
     hideCard();
@@ -304,7 +341,7 @@
   }
 
   function connected() {
-    if (pending) pending.connected = true;
+    if (pending) { pending.connected = true; if (pending.relay) pending.relay.close(); }
     pending = null;
     hideCard();
     ui().toast('Connected');
@@ -321,16 +358,79 @@
       const o = await R.rtcOffer();
       if (g !== gen) { o.pc.close(); return; }
       pending = { role: 'offer', pc: o.pc, dc: o.dc, page: rec.id };
-      showCode(await encode('o', { p: rec.id, s: o.sdp }));
+      const code = await encode('o', { p: rec.id, s: o.sdp });
+      if (g !== gen) return;
+      // A short code through the relay; the long QR code if it can't be reached.
+      let short = null;
+      try { short = await offerOnRelay(code, g); } catch (e) { console.warn('Elaboramus: relay', e); }
+      if (g !== gen) return;
+      if (short) {
+        showShort(short);
+        // A code lives 10 minutes; then a fresh one replaces it.
+        setTimeout(() => { if (g === gen && pending && !pending.connected) startOffer(); }, CODE_MS);
+      } else showCode(code);
     } catch (e) {
       if (g === gen) showError('This browser can’t connect to other devices.');
     }
   }
 
-  // Step 2, on the device that scanned the offer: open the page, answer.
-  async function join(o) {
+  // Put the offer on the relay under a new short code, and listen for the answer.
+  async function offerOnRelay(code, g) {
+    const short = L.newCode();
+    const { channel, key } = await L.derive(short);
+    const since = Date.now();
+    const ch = await L.open(channel, async text => {
+      const m = await L.unseal(key, text);
+      if (!m || m.k !== 'a' || !(m.at >= since) || g !== gen) return;
+      let d;
+      try { d = await decode(m.c); } catch (e) { return; }
+      if (d.kind === 'a' && pending && pending.role === 'offer' && !pending.answered) {
+        pending.answered = true;
+        finishOffer(d.obj);
+      }
+    }, 0);
+    if (g !== gen) { ch.close(); return null; }
+    pending.relay = ch;
+    await ch.publish(await L.seal(key, { k: 'o', c: code, at: Date.now() }));
+    return short;
+  }
+
+  // The other side of a short code: find the offer on the relay, then join.
+  async function joinShort(short) {
     cancel();
     const g = gen;
+    pending = { role: 'lookup' };
+    showCard('join', '');
+    let ch = null;
+    try {
+      const { channel, key } = await L.derive(short);
+      let found;
+      const offer = new Promise(res => { found = res; });
+      ch = await L.open(channel, async text => {
+        const m = await L.unseal(key, text);
+        if (m && m.k === 'o' && Date.now() - m.at < CODE_MS) found(m);
+      }, CODE_MS / 1000);
+      if (g !== gen) { ch.close(); return; }
+      pending.relay = ch;
+      const m = await Promise.race([offer, new Promise(res => setTimeout(() => res(null), LOOKUP_MS))]);
+      if (g !== gen) return;
+      if (!m) { showError('No one is sharing with ' + short.slice(0, 3) + ' ' + short.slice(3) + '. Check the code, or ask for a new one.'); return; }
+      const d = await decode(m.c);
+      if (d.kind !== 'o') throw new Error('kind');
+      pending.relay = null;              // join() takes it over
+      join(d.obj, { ch, key });
+    } catch (e) {
+      if (ch) ch.close();
+      if (g === gen) showError('Couldn’t look up the code. Check the internet connection, or scan their code instead.');
+    }
+  }
+
+  // Step 2, on the device that scanned the offer: open the page, answer.
+  // `via`: the relay channel a short code found the offer on; the answer goes back there.
+  async function join(o, via) {
+    if (!via) cancel();
+    const g = gen;
+    if (via) pending = null;            // so opening the page doesn't cancel this
     const had = await S.getPage(o.p);
     if (!had) {
       // Named once the first device says hello.
@@ -338,16 +438,21 @@
       await S.putPage({ id: o.p, name: 'Shared page', created: now, edited: now, clock: 0, view: null, joined: true });
     }
     await ui().goToPage(o.p);
-    if (g !== gen) return;
-    showCard('answer', had ? had.name : '');
+    if (g !== gen) { if (via) via.ch.close(); return; }
+    if (via) {
+      $('pair').hidden = false;
+      steps([['done', 'Found their page'], ['now', 'Connecting…']]);
+    } else showCard('answer', had ? had.name : '');
     try {
       const a = await R.rtcAnswer(o.s);
-      if (g !== gen) { a.pc.close(); return; }
-      pending = { role: 'answer', pc: a.pc, page: o.p };
-      showCode(await encode('a', { p: o.p, s: a.sdp }));
+      if (g !== gen) { a.pc.close(); if (via) via.ch.close(); return; }
+      pending = { role: 'answer', pc: a.pc, page: o.p, relay: via ? via.ch : null };
+      const code = await encode('a', { p: o.p, s: a.sdp });
+      if (via) await via.ch.publish(await L.seal(via.key, { k: 'a', c: code, at: Date.now() }));
+      else showCode(code);
       // Wait for the first device to scan (a few minutes at most).
       const dc = await new Promise((res, rej) => {
-        const t = setTimeout(() => rej(new Error('timeout')), 5 * 60 * 1000);
+        const t = setTimeout(() => rej(new Error('timeout')), via ? 45 * 1000 : 5 * 60 * 1000);
         a.channel.then(ch => { clearTimeout(t); res(ch); });
         a.pc.addEventListener('connectionstatechange', () => { if (a.pc.connectionState === 'failed') { clearTimeout(t); rej(new Error('failed')); } });
       });
@@ -367,7 +472,7 @@
     }
     const g = gen, p = pending;
     $('pair').hidden = false;
-    steps([['done', 'They scanned this code'], ['now', 'Connecting…']]);
+    steps([['done', p.short ? 'They entered the code' : 'They scanned this code'], ['now', 'Connecting…']]);
     try {
       await R.rtcFinish(p.pc, a.s);
       P.setHub(true);                       // QR fallback: the first device forwards for the others
@@ -380,6 +485,8 @@
 
   // A code from the camera, a pasted link, or a #pair= address.
   async function handleCode(text) {
+    const short = shortCode(text);
+    if (short) { joinShort(short); return true; }
     let d;
     try { d = await decode(text); } catch (e) { ui().toast('That isn’t an Elaboramus code.'); return false; }
     if (d.kind === 'o') join(d.obj); else finishOffer(d.obj);
@@ -418,7 +525,7 @@
       if (!detector) await loadScript('vendor/jsQR.js');
       tick();
     } catch (e) {
-      $('scan-msg').textContent = 'The camera isn’t available. Paste a link instead.';
+      $('scan-msg').textContent = 'The camera isn’t available. Type the code instead.';
       $('scan-msg').hidden = false;
     }
   }
@@ -443,7 +550,7 @@
         }
       } catch (e) {}
     }
-    if (text && find(text)) {
+    if (text && (find(text) || shortCode(text))) {
       closeScan();
       handleCode(text);
       return;
@@ -464,10 +571,12 @@
     if ($('scan')) $('scan').hidden = true;
   }
 
+  // Type the 6-digit code (or paste a link). A code or link already on the
+  // clipboard is used straight away.
   async function pasteLink() {
     let text = '';
     try { text = await navigator.clipboard.readText(); } catch (e) {}
-    if (!find(text)) text = prompt('Paste the link') || '';
+    if (!find(text) && !shortCode(text)) text = prompt('Type the 6-digit code, or paste a link') || '';
     if (!text) return;
     closeScan();
     handleCode(text);

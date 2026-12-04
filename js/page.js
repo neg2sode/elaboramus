@@ -12,7 +12,7 @@
   let undoSt = [], redoSt = [];
   let cur = null, lastPr = 0.5;        // stroke being drawn
   let sent = 0, sendT = 0;             // points of `cur` already announced
-  let erasing = null, lastQ = null;    // eraser gesture: id -> stroke
+  let erasing = null, lastQ = null;    // eraser gesture: original id -> { s, pieces: what is left, shown meanwhile }
   let saveT = 0, thumbFor = '', undoDirty = false;
   const UNDO_MAX = 200;                // entries kept per page, saved so undo survives a reload
   const changeFns = [];                // told when the page's strokes change (selection)
@@ -77,7 +77,8 @@
   function rebuild() {
     list = [];
     for (const s of sh.strokes.values()) {
-      if (erasing && erasing.has(s.id)) continue;
+      const e = erasing && erasing.get(s.id);
+      if (e) { list.push(...e.pieces); continue; }
       if (!s.b) s.b = M.bbox(s);
       list.push(s);
     }
@@ -138,7 +139,10 @@
     if (!rec) return;
     ui().dim(true);
     if (ui().tool() === 'eraser' || eraserButton) {
-      erasing = new Map(); lastQ = q; eraseAt(q);
+      // The Pencil's eraser end (or a mouse eraser button) always erases whole strokes.
+      const er = eraserButton && ui().tool() !== 'eraser' ? { mode: 'stroke' } : ui().eraser();
+      erasing = new Map(); lastQ = q; eraseMode = er.mode; eraseR = er.mode === 'area' ? er.r : 10;
+      eraseAt(q);
       return;
     }
     const pen = ui().pen();
@@ -185,14 +189,15 @@
       commit(ch);
       record({ pairs: [[null, plain(s)]] });
     } else if (erasing) {
-      const gone = [...erasing.values()];
-      erasing = null; lastQ = null;
-      if (gone.length) {
-        const ch = M.change();
-        M.erase(sh, gone.map(s => s.id), clk.next(), ch);
-        commit(ch);
-        record({ pairs: gone.map(g => [plain(g), null]) });
+      // Each touched stroke goes; whatever is left of it comes back as new strokes.
+      const pairs = [];
+      for (const e of erasing.values()) {
+        pairs.push([e.s, null]);
+        for (const piece of e.pieces) pairs.push([null, { id: M.strokeId(client, seq++), c: piece.c, w: piece.w, p: piece.p }]);
       }
+      erasing = null; lastQ = null;
+      C.setEraser(null);
+      if (pairs.length) edit(pairs); else rebuild();
     }
   }
 
@@ -208,28 +213,55 @@
       C.setLive(null);
     } else if (erasing) {
       erasing = null; lastQ = null;
+      C.setEraser(null);
       rebuild();
     }
   }
 
-  // The eraser removes whole strokes it touches, sampling along its path so
-  // fast swipes don't skip any. Removed from view now, erased on lift.
+  // The eraser samples along its path so fast swipes don't skip anything.
+  // Stroke mode removes whole strokes it touches; area mode removes only the
+  // ink under it, keeping the rest as pieces. Shown now, saved on lift.
+  let eraseMode = 'stroke', eraseR = 10, tmpN = 0;
   function eraseAt(q) {
-    const r = 10 / C.scale(), step = 5 / C.scale();
+    const r = eraseR / C.scale(), step = Math.max(1, eraseR / 3) / C.scale();
     const from = lastQ || q;
     const n = Math.max(1, Math.ceil(Math.hypot(q.x - from.x, q.y - from.y) / step));
     let changed = false;
     for (let k = 1; k <= n; k++) {
       const x = from.x + ((q.x - from.x) * k) / n, y = from.y + ((q.y - from.y) * k) / n;
       for (let i = list.length - 1; i >= 0; i--) {
-        if (M.hits(list[i], x, y, r)) {
-          erasing.set(list[i].id, list[i]);
+        const st = list[i];
+        if (eraseMode === 'stroke') {
+          if (!M.hits(st, x, y, r)) continue;
+          const id = st.of || st.id;
+          if (!erasing.has(id)) erasing.set(id, { s: sh.strokes.get(id) || st, pieces: [] });
+          // Pieces an area erase left during this same gesture can't occur here;
+          // a stroke mode gesture removes the whole stroke.
+          erasing.get(id).pieces = [];
           list.splice(i, 1);
           changed = true;
+          continue;
         }
+        const b = st.b || (st.b = M.bbox(st));
+        if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) continue;
+        const parts = M.cutStroke(st, x, y, r);
+        if (!parts) continue;
+        const id = st.of || st.id;
+        let e = erasing.get(id);
+        if (!e) { e = { s: sh.strokes.get(id) || st, pieces: [] }; erasing.set(id, e); }
+        // Pieces stand in for the stroke while erasing, in its place in the order.
+        const made = parts.map(p => {
+          const piece = { id: id + '~' + (tmpN++).toString(36).padStart(6, '0'), t: e.s.t, c: st.c, w: st.w, p, of: id };
+          piece.b = M.bbox(piece);
+          return piece;
+        });
+        e.pieces = e.pieces.filter(x => x !== st).concat(made);
+        list.splice(i, 1, ...made);
+        changed = true;
       }
     }
     lastQ = q;
+    if (eraseMode === 'area') C.setEraser({ x: q.x, y: q.y, r });
     if (changed) C.setList(list);
   }
 
