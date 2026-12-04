@@ -164,6 +164,7 @@
   function key(e) {
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+    if (!P().current()) return;                       // Home: no page shortcuts
     const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? P().redo() : P().undo(); }
     else if (mod && k === 'y') { e.preventDefault(); P().redo(); }

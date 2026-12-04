@@ -1,6 +1,7 @@
 /* Elaboramus open page: its sheet (strokes + tombstones), the t clock, this
-   device's undo and redo, and turning pen and eraser gestures into operations
-   that are applied, shown and saved. */
+   device's undo and redo, turning pen and eraser gestures into operations that
+   are applied, shown, saved and announced to other tabs, and applying other
+   tabs' operations. */
 (function () {
   'use strict';
   const M = Elab.model, S = Elab.store, C = Elab.canvas;
@@ -10,32 +11,55 @@
   let list = [];                       // strokes in drawing order, each with a bbox `b`
   let undoSt = [], redoSt = [];
   let cur = null, lastPr = 0.5;        // stroke being drawn
+  let sent = 0, sendT = 0;             // points of `cur` already announced
   let erasing = null, lastQ = null;    // eraser gesture: id -> stroke
-  let saveT = 0;
+  let saveT = 0, thumbFor = '';
+  const liveStrokes = new Map();      // other tabs' strokes being drawn: id -> {c, w, p}
 
   async function open(r, clientId) {
     client = clientId;
-    rec = r;
     const data = await S.loadPage(r.id);
+    rec = r;
     sh = M.sheet();
     for (const s of data.strokes) sh.strokes.set(s.id, s);
     for (const [id, t] of data.gone) sh.gone.set(id, t);
     clk = M.clock(Math.max(r.clock || 0, M.maxT(sh)));
     seq = M.nextSeq([...sh.strokes.keys(), ...sh.gone.keys()], client);
     undoSt = []; redoSt = [];
+    cur = null; erasing = null;
+    thumbFor = r.thumbKey || '';
+    liveStrokes.clear();
+    C.clearOthers();
     rebuild();
     C.setView(r.view);
     ui().refresh();
   }
 
+  // Save everything, draw the thumbnail and let go of the page.
+  async function close() {
+    if (!rec) return;
+    if (cur || erasing) up();
+    await flush();
+    await saveThumb();
+    rec = null;
+    sh = M.sheet(); list = []; undoSt = []; redoSt = [];
+    liveStrokes.clear();
+    C.clearOthers();
+    C.setList(list);
+  }
+
   function rebuild() {
-    list = [...sh.strokes.values()];
-    for (const s of list) if (!s.b) s.b = M.bbox(s);
+    list = [];
+    for (const s of sh.strokes.values()) {
+      if (erasing && erasing.has(s.id)) continue;
+      if (!s.b) s.b = M.bbox(s);
+      list.push(s);
+    }
     list.sort(M.order);
     C.setList(list);
   }
 
-  // Show and save a change from the model.
+  // Show, save and announce a change from the model.
   function commit(ch) {
     if (!ch.ops.length) return;
     const last = list[list.length - 1];
@@ -63,8 +87,10 @@
     }
     const pen = ui().pen();
     lastPr = pen.pr ? q.pr : 0.5;
-    cur = { c: pen.c, w: pen.w, pr: pen.pr, p: [q.x, q.y, lastPr] };
+    cur = { id: M.strokeId(client, seq++), c: pen.c, w: pen.w, pr: pen.pr, p: [q.x, q.y, lastPr] };
     C.setLive(cur);
+    S.announce({ type: 'begin', page: rec.id, id: cur.id, c: cur.c, w: cur.w, p: M.roundPoints(cur.p) });
+    sent = 3;
   }
 
   function move(q) {
@@ -75,12 +101,22 @@
     lastPr = cur.pr ? lastPr * 0.65 + q.pr * 0.35 : 0.5;
     p.push(q.x, q.y, lastPr);
     C.paintLive();
+    if (!sendT) sendT = setTimeout(sendPoints, 40);
+  }
+
+  // New points of the live stroke, every 40 ms.
+  function sendPoints() {
+    sendT = 0;
+    if (!cur || !rec || cur.p.length <= sent) return;
+    S.announce({ type: 'pts', page: rec.id, id: cur.id, p: M.roundPoints(cur.p.slice(sent)) });
+    sent = cur.p.length;
   }
 
   function up() {
     ui().dim(false);
     if (cur) {
-      const s = { id: M.strokeId(client, seq++), t: clk.next(), c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
+      clearTimeout(sendT); sendT = 0;
+      const s = { id: cur.id, t: clk.next(), c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
       cur = null;
       C.setLive(null);
       const ch = M.change();
@@ -120,6 +156,41 @@
     if (changed) C.setList(list);
   }
 
+  // ---------- other tabs ----------
+  // Their own counters share this device's client id: keep ours past theirs.
+  function seen(id) {
+    const pre = client + ':';
+    if (!id.startsWith(pre)) return;
+    const n = Number(id.slice(pre.length));
+    if (Number.isInteger(n) && n >= seq) seq = n + 1;
+  }
+
+  // Apply another tab's operations. Not saved here: that tab saves its own.
+  function applyRemote(pageId, ops) {
+    if (!rec || pageId !== rec.id) return;
+    const ch = M.change();
+    for (const op of ops) {
+      if (op.k === 'put' && op.s) {
+        M.put(sh, M.clean(op.s), ch);
+        clk.see(op.s.t); seen(op.s.id);
+        liveStrokes.delete(op.s.id);
+        C.setOther(op.s.id, null);
+      } else if (op.k === 'tomb') {
+        M.erase(sh, [op.id], op.t, ch);
+        clk.see(op.t); seen(op.id);
+      }
+    }
+    if (ch.ops.length) { rebuild(); ui().refresh(); }
+  }
+
+  function liveAppend(id, p) {
+    // C keeps the object we hand it; keep our own reference to extend it.
+    const st = liveStrokes.get(id);
+    if (!st) return;
+    st.p.push(...p);
+    C.setOther(id, st);
+  }
+
   // ---------- undo and redo: this device's own actions ----------
   function record(entry) { undoSt.push(entry); redoSt = []; ui().refresh(); }
 
@@ -132,27 +203,27 @@
   }
   const busy = () => !!(cur || erasing);
   function undo() {
-    if (busy() || !undoSt.length) return;
+    if (!rec || busy() || !undoSt.length) return;
     const e = undoSt.pop();
     run(e.kind === 'add' ? 'remove' : 'add', e.strokes);
     redoSt.push(e);
     ui().refresh();
   }
   function redo() {
-    if (busy() || !redoSt.length) return;
+    if (!rec || busy() || !redoSt.length) return;
     const e = redoSt.pop();
     run(e.kind, e.strokes);
     undoSt.push(e);
     ui().refresh();
   }
   function clearAll() {
-    if (busy() || !list.length) return;
+    if (!rec || busy() || !list.length) return;
     const all = list.map(M.clean);
     run('remove', all);
     record({ kind: 'remove', strokes: all });
   }
 
-  // ---------- page record: edited time, clock, view ----------
+  // ---------- page record: edited time, clock, view, name, thumbnail ----------
   // At most 1 s after the first unsaved change, even while scrolling continues.
   function queueSave() {
     if (!saveT) saveT = setTimeout(flush, 1000);
@@ -160,16 +231,62 @@
   function flush() {
     clearTimeout(saveT);
     saveT = 0;
-    if (!rec) return;
-    rec.clock = clk.t;
-    rec.view = C.getView();
-    S.putPage(rec);
     S.flush();
+    if (!rec) return Promise.resolve();
+    const id = rec.id, t = clk.t, edited = rec.edited, view = C.getView();
+    rec.clock = t; rec.view = view;
+    return S.updatePage(id, r => {
+      r.clock = Math.max(r.clock || 0, t);
+      r.edited = Math.max(r.edited || 0, edited || 0);
+      r.view = view;
+    });
+  }
+
+  const thumbKey = () => (C.isDark() ? 'd' : 'l') + ':' + clk.t;
+  async function saveThumb() {
+    if (!rec) return;
+    const key = thumbKey();
+    if (key === thumbFor) return;
+    const id = rec.id;
+    const blob = await C.thumbnail(list);
+    if (!blob) return;
+    thumbFor = key;
+    await S.updatePage(id, r => { r.thumb = blob; r.thumbKey = key; });
+  }
+
+  async function rename(name) {
+    if (!rec) return;
+    name = name.trim().slice(0, 200) || 'Untitled';
+    rec.name = name;
+    await S.updatePage(rec.id, r => { r.name = name; });
+    ui().refresh();
+  }
+
+  // Another tab changed this page's record (a rename, say).
+  async function reloadRecord(id) {
+    if (!rec || rec.id !== id) return;
+    const r = await S.getPage(id);
+    if (r && rec && rec.id === id) { rec.name = r.name; ui().refresh(); }
   }
 
   window.Elab.page = {
-    open, down, move, up, undo, redo, clearAll, flush,
+    open, close, down, move, up, undo, redo, clearAll, flush, saveThumb,
+    rename, reloadRecord, applyRemote,
+    remoteBegin(msg) {
+      if (!rec || msg.page !== rec.id || typeof msg.id !== 'string' || !Array.isArray(msg.p)) return;
+      seen(msg.id);
+      const st = { c: msg.c, w: msg.w, p: msg.p.slice() };
+      liveStrokes.set(msg.id, st);
+      C.setOther(msg.id, st);
+    },
+    remotePoints(msg) {
+      if (!rec || msg.page !== rec.id || !Array.isArray(msg.p)) return;
+      liveAppend(msg.id, msg.p);
+    },
     viewChanged: queueSave,
+    current: () => rec,
+    strokes: () => list,
+    exportData: () => M.exportPage({ ...rec, clock: clk.t }, sh),
     canUndo: () => undoSt.length > 0,
     canRedo: () => redoSt.length > 0,
     isEmpty: () => list.length === 0,

@@ -1,17 +1,20 @@
 /* Elaboramus canvas: the view (page units, scaling to the window, zoom and
-   scroll) and drawing strokes, from Paper's renderer. */
+   scroll), drawing strokes (from Paper's renderer), other tabs' and people's
+   live strokes, and off-screen renders for thumbnails and export. */
 (function () {
   'use strict';
   const M = Elab.model;
 
   const MAX_CSS_W = 1400;          // wider windows centre the page
   const ZOOM_MIN = 1, ZOOM_MAX = 6;
+  const LIVE_TTL = 4000;           // a live stroke with no news for this long is dropped
 
   let cv, ctx, sc, space;
   let W = 0, H = 0, DPR = 1;
   let zoom = 1, s = 1, cw = M.PAGE_W;   // s: CSS px per page unit; cw: page width in CSS px
   let list = [], live = null, bottom = 0;
-  let pageColor = '#f7f7f7';
+  const others = new Map();             // live strokes from other tabs or people: id -> {c, w, p, at}
+  let pageColor = '#f7f7f7', dark = false;
   const shown = new Map();
 
   function init(canvas, scroller, spacer) {
@@ -29,6 +32,7 @@
   function readTheme() {
     const v = getComputedStyle(document.documentElement).getPropertyValue('--page').trim();
     pageColor = /^#[0-9a-f]{3,8}$/i.test(v) ? v : '#f7f7f7';
+    dark = M.contrast(pageColor, '#000000') < M.contrast(pageColor, '#ffffff');
     shown.clear();
   }
   // The colour a stroke shows in on this page colour.
@@ -109,39 +113,46 @@
   }
   function setLive(st) { live = st; if (!st) schedule(); }
 
+  // Live strokes from elsewhere (another tab now, other people later).
+  function setOther(id, st) {
+    if (st) { st.at = performance.now(); others.set(id, st); } else others.delete(id);
+    schedule();
+  }
+  function clearOthers() { others.clear(); schedule(); }
+
   // A stroke is drawn as: head line, smoothed quadratic pieces, tail line.
-  function line(st, x1, y1, x2, y2, pr) {
-    ctx.lineWidth = M.widthAt(st, pr);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  function line(g, st, x1, y1, x2, y2, pr) {
+    g.lineWidth = M.widthAt(st, pr);
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
   }
-  function head(st) { const p = st.p; line(st, p[0], p[1], (p[0] + p[3]) / 2, (p[1] + p[4]) / 2, p[2]); }
-  function piece(st, k) {
+  function head(g, st) { const p = st.p; line(g, st, p[0], p[1], (p[0] + p[3]) / 2, (p[1] + p[4]) / 2, p[2]); }
+  function piece(g, st, k) {
     const p = st.p, i = k * 3;
-    ctx.lineWidth = M.widthAt(st, p[i + 2]);
-    ctx.beginPath();
-    ctx.moveTo((p[i - 3] + p[i]) / 2, (p[i - 2] + p[i + 1]) / 2);
-    ctx.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 3]) / 2, (p[i + 1] + p[i + 4]) / 2);
-    ctx.stroke();
+    g.lineWidth = M.widthAt(st, p[i + 2]);
+    g.beginPath();
+    g.moveTo((p[i - 3] + p[i]) / 2, (p[i - 2] + p[i + 1]) / 2);
+    g.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 3]) / 2, (p[i + 1] + p[i + 4]) / 2);
+    g.stroke();
   }
-  function tail(st) {
+  function tail(g, st) {
     const p = st.p, i = p.length - 3;
-    line(st, (p[i - 3] + p[i]) / 2, (p[i - 2] + p[i + 1]) / 2, p[i], p[i + 1], p[i + 2]);
+    line(g, st, (p[i - 3] + p[i]) / 2, (p[i - 2] + p[i + 1]) / 2, p[i], p[i + 1], p[i + 2]);
   }
-  function dot(st) {
+  function dot(g, st) {
     const p = st.p;
-    ctx.beginPath(); ctx.arc(p[0], p[1], M.widthAt(st, p[2]) / 2, 0, Math.PI * 2); ctx.fill();
+    g.beginPath(); g.arc(p[0], p[1], M.widthAt(st, p[2]) / 2, 0, Math.PI * 2); g.fill();
   }
-  function style(st) {
-    ctx.strokeStyle = ctx.fillStyle = show(st.c);
-    ctx.lineCap = ctx.lineJoin = 'round';
+  function style(g, st, colorOf) {
+    g.strokeStyle = g.fillStyle = colorOf(st.c);
+    g.lineCap = g.lineJoin = 'round';
   }
-  function drawStroke(st, done) {
+  function drawStroke(g, st, done, colorOf) {
     const n = st.p.length / 3;
-    style(st);
-    if (n === 1) { if (done) dot(st); return; }
-    head(st);
-    for (let k = 1; k < n - 1; k++) piece(st, k);
-    if (done) tail(st);
+    style(g, st, colorOf || show);
+    if (n === 1) { if (done) dot(g, st); return; }
+    head(g, st);
+    for (let k = 1; k < n - 1; k++) piece(g, st, k);
+    if (done) tail(g, st);
   }
 
   const pageTransform = () => ctx.setTransform(DPR * s, 0, 0, DPR * s, DPR * left(), -DPR * sc.scrollTop);
@@ -155,9 +166,14 @@
     const y0 = sc.scrollTop / s, y1 = (sc.scrollTop + H) / s;
     for (const st of list) {
       const b = st.b;
-      if (b[1] < y1 && b[3] > y0 && b[0] < x1 && b[2] > x0) drawStroke(st, true);
+      if (b[1] < y1 && b[3] > y0 && b[0] < x1 && b[2] > x0) drawStroke(ctx, st, true);
     }
-    if (live && live.p.length) drawStroke(live, false);
+    const now = performance.now();
+    for (const [id, st] of others) {
+      if (now - st.at > LIVE_TTL) { others.delete(id); continue; }
+      if (st.p.length) drawStroke(ctx, st, true);
+    }
+    if (live && live.p.length) drawStroke(ctx, live, false);
   }
   let raf = 0;
   function schedule() {
@@ -169,15 +185,57 @@
   function paintLive() {
     if (!live) return;
     pageTransform();
-    style(live);
+    style(ctx, live, show);
     const k = live.p.length / 3;
-    if (k === 2) head(live); else if (k > 2) piece(live, k - 2);
+    if (k === 2) head(ctx, live); else if (k > 2) piece(ctx, live, k - 2);
+  }
+
+  // ---------- off-screen renders ----------
+  // Draw page units [y0, y0 + h) of `strokes`, k pixels per unit, onto a new
+  // canvas with the page colour behind (the current light or dark look).
+  function renderRegion(strokes, k, y0, h) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(M.PAGE_W * k));
+    c.height = Math.max(1, Math.round(h * k));
+    const g = c.getContext('2d');
+    g.fillStyle = pageColor;
+    g.fillRect(0, 0, c.width, c.height);
+    g.setTransform(k, 0, 0, k, 0, -y0 * k);
+    for (const st of strokes) {
+      const b = st.b || (st.b = M.bbox(st));
+      if (b[1] < y0 + h && b[3] > y0) drawStroke(g, st, true);
+    }
+    return c;
+  }
+
+  // Bottom of the ink in page units (0 for an empty page).
+  function inkBottom(strokes) {
+    let b = 0;
+    for (const st of strokes) { const bb = st.b || (st.b = M.bbox(st)); if (bb[3] > b) b = bb[3]; }
+    return b;
+  }
+
+  // Thumbnail: the top of the page (or of the ink, when it starts further down),
+  // in the card's 4:3 shape. Resolves to a PNG Blob.
+  const THUMB_W = 480, THUMB_H = 360;
+  function thumbnail(strokes) {
+    const h = (M.PAGE_W * THUMB_H) / THUMB_W;
+    let top = Infinity;
+    for (const st of strokes) { const bb = st.b || (st.b = M.bbox(st)); if (bb[1] < top) top = bb[1]; }
+    const y0 = top === Infinity || top < h * 0.6 ? 0 : Math.max(0, top - 40);
+    // At thumbnail size a medium line would be under a pixel: draw the ink twice as thick.
+    const bold = strokes.map(st => ({ c: st.c, w: st.w * 2, p: st.p, b: st.b }));
+    const c = renderRegion(bold, THUMB_W / M.PAGE_W, y0, h);
+    return new Promise(res => c.toBlob(b => res(b), 'image/png'));
   }
 
   window.Elab.canvas = {
     init, readTheme, show, render, schedule,
     getView, setView, zoomTo, toPage,
-    setList, setLive, paintLive,
+    setList, setLive, paintLive, setOther, clearOthers,
+    renderRegion, inkBottom, thumbnail,
+    isDark: () => dark,
+    pageColor: () => pageColor,
     scale: () => s,
     zoom: () => zoom,
     size: () => ({ w: W, h: H }),

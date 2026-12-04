@@ -1,11 +1,19 @@
 /* Elaboramus storage: IndexedDB `elaboramus` v1 with stores pages, strokes,
    gone and kv. One record per stroke; writes from one animation frame share a
-   transaction. Also the client id and the one-time migration from Paper. */
+   transaction. Tabs announce every operation on BroadcastChannel('elaboramus').
+   Also the client id and the one-time migration from Paper. */
 (function () {
   'use strict';
   const M = Elab.model;
 
   let db = null, client = null, queue = [], pending = false, persistAsked = false;
+
+  // ---------- other tabs ----------
+  let bc = null;
+  const listeners = [];
+  try { bc = new BroadcastChannel('elaboramus'); bc.onmessage = e => listeners.forEach(fn => fn(e.data)); } catch (e) { bc = null; }
+  function announce(msg) { if (bc) try { bc.postMessage(msg); } catch (e) {} }
+  const onMessage = fn => listeners.push(fn);
 
   const done = tx => new Promise((res, rej) => {
     tx.oncomplete = () => res();
@@ -79,8 +87,57 @@
       const tx = db.transaction('pages', 'readwrite');
       tx.objectStore('pages').put(rec);
       askPersist();
-      return done(tx).catch(() => {});
+      return done(tx).then(() => announce({ type: 'page', id: rec.id }), () => {});
     } catch (e) { return Promise.resolve(); }
+  }
+
+  // Read, change and write a page record in one transaction, so tabs that
+  // change different fields (name, view, thumbnail) don't undo each other.
+  // Resolves to the updated record, or null when the page is gone.
+  function updatePage(id, fn) {
+    if (!db) return Promise.resolve(null);
+    return new Promise(res => {
+      let out = null;
+      try {
+        const tx = db.transaction('pages', 'readwrite');
+        const st = tx.objectStore('pages');
+        const g = st.get(id);
+        g.onsuccess = () => {
+          if (!g.result) return;
+          out = g.result;
+          fn(out);
+          st.put(out);
+        };
+        tx.oncomplete = () => { if (out) announce({ type: 'page', id }); res(out); };
+        tx.onerror = tx.onabort = () => res(null);
+      } catch (e) { res(null); }
+    });
+  }
+
+  // Delete a page with its strokes and tombstones.
+  async function deletePage(id) {
+    if (!db) return;
+    const tx = db.transaction(['pages', 'strokes', 'gone'], 'readwrite');
+    tx.objectStore('pages').delete(id);
+    tx.objectStore('strokes').delete(range(id));
+    tx.objectStore('gone').delete(range(id));
+    await done(tx);
+    announce({ type: 'deleted', id });
+  }
+
+  // Replace a page's record, strokes and tombstones in one transaction (import).
+  async function savePage(rec, strokes, gone) {
+    if (!db) return;
+    const tx = db.transaction(['pages', 'strokes', 'gone'], 'readwrite');
+    const st = tx.objectStore('strokes'), gn = tx.objectStore('gone');
+    tx.objectStore('pages').put(rec);
+    st.delete(range(rec.id));
+    gn.delete(range(rec.id));
+    for (const s of strokes) st.put({ page: rec.id, id: s.id, t: s.t, c: s.c, w: s.w, p: s.p });
+    for (const [id, t] of gone) gn.put({ page: rec.id, id, t });
+    askPersist();
+    await done(tx);
+    announce({ type: 'page', id: rec.id });
   }
 
   // A page's strokes and tombstones only.
@@ -98,6 +155,13 @@
   // Queue a change from the model ({ops}) for one page; flushed once per frame.
   function write(pageId, ch) {
     for (const op of ch.ops) queue.push([pageId, op]);
+    // Other tabs need only puts and tombstones; deletes and untombs follow from them.
+    const ops = [];
+    for (const op of ch.ops) {
+      if (op.k === 'put') ops.push({ k: 'put', s: M.clean(op.s) });
+      else if (op.k === 'tomb') ops.push(op);
+    }
+    if (ops.length) announce({ type: 'ops', page: pageId, ops });
     if (pending) return;
     pending = true;
     if (document.hidden) setTimeout(flush, 0);
@@ -172,5 +236,9 @@
     return rec;
   }
 
-  window.Elab.store = { open, client: getClient, kvGet, kvSet, getPage, getPages, putPage, loadPage, write, flush, migratePaper };
+  window.Elab.store = {
+    open, client: getClient, kvGet, kvSet,
+    getPage, getPages, putPage, updatePage, deletePage, savePage, loadPage,
+    write, flush, migratePaper, announce, onMessage,
+  };
 })();

@@ -197,3 +197,34 @@ test('Paper migration: scaled by the window width, or by the rightmost ink when 
   assert.ok(Math.max(...w.strokes[0].p.filter((_, i) => i % 3 === 0)) <= 1000);
   assert.deepEqual(M.migratePaper(null, 800, 'x').strokes, []);
 });
+
+test('export: a JSON export parses back to the same page', () => {
+  const sh = M.sheet();
+  M.put(sh, S('abcd1234:2', 3, { c: '#2554c7ff' }));
+  M.put(sh, S('abcd1234:1', 1));
+  M.erase(sh, ['abcd1234:3'], 4);
+  const rec = { id: 'k3j4h5g6f7', name: 'Bridge study', created: 1, edited: 2, clock: 4, view: { x: 0, y: 0, zoom: 2 }, thumb: {} };
+  const out = M.exportPage(rec, sh);
+  assert.deepEqual(Object.keys(out.page).sort(), ['clock', 'created', 'edited', 'id', 'name']);
+  assert.deepEqual(out.strokes.map(s => s.id), ['abcd1234:1', 'abcd1234:2']);
+  const back = M.parseExport(JSON.stringify(out));
+  assert.deepEqual(back.page, out.page);
+  assert.deepEqual(back.strokes, out.strokes);
+  assert.deepEqual(back.gone, [['abcd1234:3', 4]]);
+  // Importing into an empty sheet gives the identical page.
+  const sh2 = M.sheet();
+  M.merge(sh2, back.strokes, back.gone);
+  assert.deepEqual(M.exportPage(rec, sh2), out);
+});
+
+test('export: other files are refused with a short message', () => {
+  assert.throws(() => M.parseExport('not json'), /isn’t an Elaboramus page/);
+  assert.throws(() => M.parseExport('{"format":"paper"}'), /isn’t an Elaboramus page/);
+  assert.throws(() => M.parseExport({ format: 'elaboramus', v: 2, page: { id: 'k3j4h5g6f7' } }), /newer version/);
+  assert.throws(() => M.parseExport({ format: 'elaboramus', v: 1, page: { id: '../x' } }), /isn’t an Elaboramus page/);
+  const d = M.parseExport({ format: 'elaboramus', v: 1, page: { id: 'k3j4h5g6f7', name: '  ' },
+    strokes: [S('a:1', 1), { id: 'bad', t: 1, c: 'red', w: 1, p: [1, 2, 3] }, S('a:2', 2, { p: [1, 2] })], gone: [['a:9', 5], ['x', 'y']] });
+  assert.equal(d.page.name, 'Untitled');
+  assert.deepEqual(d.strokes.map(s => s.id), ['a:1']);
+  assert.deepEqual(d.gone, [['a:9', 5]]);
+});

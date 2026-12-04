@@ -245,8 +245,51 @@
     return { strokes, y: Math.max(0, (Number(doc && doc.scroll) || 0) * k), scale: k };
   }
 
+  // ---------- export and import (.elaboramus.json) ----------
+  const FORMAT = 'elaboramus';
+  const pageFields = r => ({ id: r.id, name: r.name, created: r.created, edited: r.edited, clock: r.clock || 0 });
+
+  function exportPage(rec, sh) {
+    return {
+      format: FORMAT, v: 1,
+      page: pageFields(rec),
+      strokes: [...sh.strokes.values()].map(clean).sort(order),
+      gone: [...sh.gone.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
+    };
+  }
+
+  const isNum = v => typeof v === 'number' && Number.isFinite(v);
+  function validStroke(s) {
+    return s && typeof s.id === 'string' && s.id.length < 64 && Number.isInteger(s.t) && s.t > 0 &&
+      typeof s.c === 'string' && /^#[0-9a-f]{8}$/.test(s.c) && isNum(s.w) && s.w > 0 && s.w < 200 &&
+      Array.isArray(s.p) && s.p.length >= 3 && s.p.length % 3 === 0 && s.p.every(isNum);
+  }
+
+  // Parse and check an export. Throws an Error with a short message when it isn't one.
+  function parseExport(text) {
+    let d;
+    try { d = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { throw new Error('This file isn’t an Elaboramus page.'); }
+    if (!d || d.format !== FORMAT || !d.page) throw new Error('This file isn’t an Elaboramus page.');
+    if (d.v !== 1) throw new Error('This page was saved by a newer version of Elaboramus.');
+    const p = d.page;
+    if (typeof p.id !== 'string' || !/^[0-9a-z]{10}$/.test(p.id)) throw new Error('This file isn’t an Elaboramus page.');
+    const strokes = (Array.isArray(d.strokes) ? d.strokes : []).filter(validStroke).map(clean);
+    const gone = (Array.isArray(d.gone) ? d.gone : []).filter(g =>
+      Array.isArray(g) && typeof g[0] === 'string' && Number.isInteger(g[1]) && g[1] > 0);
+    const now = Date.now();
+    const page = {
+      id: p.id,
+      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 200) : 'Untitled',
+      created: isNum(p.created) ? p.created : now,
+      edited: isNum(p.edited) ? p.edited : now,
+      clock: Number.isInteger(p.clock) ? p.clock : 0,
+    };
+    return { page, strokes, gone };
+  }
+
   const M = {
     PAGE_W,
+    exportPage, parseExport,
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, bbox, hits,
     sheet, change, put, erase, merge, maxT,

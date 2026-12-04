@@ -32,6 +32,7 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `js/store.js` | IndexedDB: pages, strokes, tombstones, `kv`; `BroadcastChannel` between tabs; persist and migration from Paper |
 | `js/canvas.js` | Drawing and rendering (from Paper's code): page units and scaling, live strokes, thumbnails |
 | `js/page.js` | The open page: its sheet, the `t` clock, undo and redo, turning gestures into operations that are shown and saved |
+| `js/files.js` | Export (PNG, PDF with one image per A4 page, `.elaboramus.json`) and Import; the PDF writer runs in Node for tests |
 | `js/input.js` | Pointer and touch handling: finger vs Pencil modes, gestures, eraser, lasso, keyboard shortcuts |
 | `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#join=`) |
 | `js/peers.js` | WebRTC links, data channels, messages, `peers`, hub forwarding in fallback mode |

@@ -79,7 +79,9 @@ The toolbar dims to 35% opacity while drawing, as in Paper today.
 - Page name and "Drawing together · 2 of 4", with a grey circle per person
 - Invite: a QR code with "Scan to join this page. Works for up to 3 more people.", Copy link, Scan a code
 - Select, Paste, Add space
-- Rename, Export…, Leave session (red)
+- Rename, Export… (PNG, PDF, JSON), Delete page (red, with a confirmation), Leave session (red)
+
+Home also has **Import**, next to New page, for `.elaboramus.json` files. Until milestone 3 replaces it, the page view keeps Paper's toolbar with the page menu button added in front.
 
 **Partner presence:** while someone draws, a small grey name tag (`raised` background, `sub` text) follows their pen tip and fades about 1 s after they lift it.
 
