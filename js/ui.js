@@ -305,7 +305,9 @@
     const ring = $('tap-ring'), m = $('tap-menu');
     ring.style.left = x - 22 + 'px'; ring.style.top = y - 22 + 'px';
     ring.hidden = false;
-    m.querySelector('[data-a=paste]').disabled = !X.canPaste();
+    const pb = m.querySelector('[data-a=paste]');
+    pb.disabled = !X.canPaste();
+    S.kvGet('clip').then(v => { X.loadClip(v); pb.disabled = !X.canPaste(); });
     m.hidden = false;
     let top = y - 22 - 14 - 46;
     if (top < 76) top = y + 22 + 14;
@@ -568,6 +570,7 @@
   function openMenu() {
     closePanel(); closeEraser();
     $('m-paste').disabled = !X.canPaste();
+    S.kvGet('clip').then(v => { X.loadClip(v); $('m-paste').disabled = !X.canPaste(); });
     $('menu').hidden = false;
     $('menu-btn').setAttribute('aria-expanded', 'true');
     $('menu-btn').classList.add('on');
@@ -733,8 +736,15 @@
     // Saving when leaving
     $('scroller').addEventListener('scroll', () => P.viewChanged(), { passive: true });
     addEventListener('pagehide', () => P.flush());
+    // Back in front: another tab may have copied meanwhile.
+    const reloadClip = () => S.kvGet('clip').then(v => {
+      X.loadClip(v);
+      $('m-paste').disabled = !X.canPaste();
+      $('tap-menu').querySelector('[data-a=paste]').disabled = !X.canPaste();
+    });
+    addEventListener('focus', reloadClip);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) { if (atHome()) scheduleHome(); return; }
+      if (!document.hidden) { reloadClip(); if (atHome()) scheduleHome(); return; }
       P.flush();
       P.saveThumb();
     });

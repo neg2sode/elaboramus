@@ -21,6 +21,11 @@
   // page wobble under the fingers. Native scrolling (wheel, scroll bars) is
   // adopted when it moves the scroller by a pixel or more.
   let vx = 0, vy = 0;
+  // While fingers pan or pinch (and during momentum), the hidden scroller is
+  // left alone: resizing and scrolling it every frame is slow on iOS and made
+  // pinching stutter. Everything draws from vx, vy; the scroller catches up
+  // when the gesture ends.
+  let held = false;
   let W = 0, H = 0, DPR = 1;
   let zoom = 1, s = 1, cw = M.PAGE_W;   // s: CSS px per page unit; cw: page width in CSS px
   let list = [], live = null, bottom = 0;
@@ -48,7 +53,7 @@
     resize();
     addEventListener('resize', resize);
     sc.addEventListener('scroll', () => {
-      if (Math.abs(sc.scrollTop - Math.round(vy)) >= 1 || Math.abs(sc.scrollLeft - Math.round(vx)) >= 1) {
+      if (!held && (Math.abs(sc.scrollTop - Math.round(vy)) >= 1 || Math.abs(sc.scrollLeft - Math.round(vx)) >= 1)) {
         vy = sc.scrollTop; vx = wide() ? sc.scrollLeft : 0;
       }
       if (vy + H * 2 > space.offsetHeight) grow();
@@ -83,9 +88,17 @@
   function layout() {
     s = (Math.min(W, MAX_CSS_W) / M.PAGE_W) * zoom;
     cw = M.PAGE_W * s;
+    if (!held) sizeScroller();
+  }
+  function sizeScroller() {
     sc.style.overflowX = wide() ? 'auto' : 'hidden';
     space.style.width = wide() ? cw + 'px' : '1px';
     grow();
+  }
+  function hold(on) {
+    if (held === !!on) return;
+    held = !!on;
+    if (!held) { sizeScroller(); place(vx, vy); }
   }
 
   // The page grows downward without limit: keep room below the ink and the view.
@@ -100,6 +113,7 @@
     DPR = window.devicePixelRatio || 1;
     W = innerWidth; H = innerHeight;
     for (const c of [cv, lv, tv]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    tipRect = null;
     for (const c of [cv, lv, tv]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
     layout();
     place(v.x * s, v.y * s);
@@ -109,6 +123,7 @@
   function place(x, y) {
     vy = Math.max(0, y);
     vx = wide() ? Math.min(Math.max(0, x), cw - W) : 0;
+    if (held) return;
     grow(vy);
     sc.scrollTop = vy;
     sc.scrollLeft = vx;
@@ -359,11 +374,13 @@
   // the next point, drawn now through the pen's latest position and the
   // points the browser predicts ahead of it ([x, y, …] in page units, at the
   // last pressure). Cleared and redrawn on every move, never saved.
-  let tip = null;
+  // Only the area the last tip covered is cleared (clearing the whole layer
+  // on every pen move cost time on large screens).
+  let tip = null, tipRect = null;
   function setTip(pts) { tip = pts; paintTip(); }
   function paintTip() {
     tctx.setTransform(1, 0, 0, 1, 0, 0);
-    tctx.clearRect(0, 0, tv.width, tv.height);
+    if (tipRect) { tctx.clearRect(tipRect[0], tipRect[1], tipRect[2], tipRect[3]); tipRect = null; }
     if (!live || !live.p.length) return;
     const p = live.p, d = live.drawn || 0;
     const from = Math.max(0, d - 1);
@@ -378,6 +395,14 @@
     const m = ext.p.length / 3;
     const k0 = d - from;
     if (m < 2 || k0 >= m) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < ext.p.length; i += 3) {
+      const x = ext.p[i], y = ext.p[i + 1];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    const pad = live.w * 0.85 + 2 / s;
+    const a = toScreen(x0 - pad, y0 - pad), b = toScreen(x1 + pad, y1 + pad);
+    tipRect = [Math.floor(a.x * DPR) - 1, Math.floor(a.y * DPR) - 1, Math.ceil((b.x - a.x) * DPR) + 3, Math.ceil((b.y - a.y) * DPR) + 3];
     pageTransform(tctx);
     livePieces(tctx, ext, k0, m, show(live.c).slice(0, 7));
   }
@@ -456,6 +481,7 @@
     init, readTheme, show, render, schedule,
     getView, setView, zoomTo, scrollTo, toPage, toScreen,
     scroll: () => ({ x: vx, y: vy }),
+    hold,
     onFrame: fn => frameHooks.push(fn),
     setList, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
     setEraser(e) { eraser = e; schedule(); },

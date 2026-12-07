@@ -169,9 +169,12 @@
     if (src.length) place(src, DUP_OFFSET, DUP_OFFSET, shift(sel.loop, DUP_OFFSET, DUP_OFFSET));
   }
 
-  // Paste at a page point (the tap), or in the middle of the view.
-  function paste(at) {
-    if (!clip.length) return;
+  // Paste at a page point (the tap), or in the middle of the view. The
+  // clipboard is read from storage first: another tab may have copied since
+  // (a tab in the background can miss the message that says so).
+  async function paste(at) {
+    loadClip(await Elab.store.kvGet('clip'));
+    if (!clip.length || !P.current()) return;
     end();
     if (!at) { const { w, h } = C.size(); at = C.toPage(w / 2, h / 2); }
     const bb = bounds(clip.map(s => ({ ...s, b: M.bbox(s) })));

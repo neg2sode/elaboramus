@@ -49,6 +49,9 @@
   let forceSeen = false;              // this Mac reports force
   let penAt = -Infinity;              // last time the Pencil touched, moved or hovered
   let trackDue = false;               // fingers moved since the last frame
+  const down_ = new Set();            // every touch on the screen, palms and ignored ones too
+  let hist = [];                      // the drawing pointer's recent positions, for prediction
+  const PREDICT_MS = 14, PREDICT_MAX = 28; // how far ahead the tip is drawn when the browser can't predict
 
   function init(scroller) {
     sc = scroller;
@@ -85,6 +88,7 @@
   // ---------- pointers ----------
   function down(e) {
     if (e.pointerType === 'pen') penAt = performance.now();
+    if (e.pointerType === 'touch') down_.add(e.pointerId);
     if (e.pointerType === 'touch') return touchDown(e);
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'mouse' && forceSeen) force = 1;   // pointerdown comes before mousedown
@@ -95,6 +99,7 @@
       // The palm landed first: drop its stroke and any pan.
       if (drawType === 'touch') { P().cancel(); drawId = null; }
       touches.clear(); g = null; tap = null; clearTimeout(longT);
+      C.hold(false);
     }
     stopFling();
     const k = X().down(pagePoint(e), true);
@@ -105,6 +110,7 @@
 
   function startDraw(e) {
     drawId = e.pointerId; drawType = e.pointerType;
+    hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
     drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
     capture(e);
     P().down(pagePoint(e), (e.buttons & 32) !== 0);
@@ -146,6 +152,7 @@
       tap = { n: 1, t0: performance.now(), moved: false };
       if (fingerDraws()) {
         drawId = e.pointerId; drawType = 'touch';
+        hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
         drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
         P().down(pagePoint(e), false);
         return;
@@ -184,17 +191,34 @@
   }
   function drawMove(e) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    for (const ev of evs.length ? evs : [e]) P().move(pagePoint(ev));
+    for (const ev of evs.length ? evs : [e]) {
+      P().move(pagePoint(ev));
+      hist.push({ x: ev.clientX, y: ev.clientY, t: ev.timeStamp });
+    }
+    while (hist.length > 2 && hist[hist.length - 1].t - hist[0].t > 40) hist.shift();
     // The tip: the pen's latest position (even when too close to keep), then
-    // where the browser predicts it is going.
+    // where it is going: the browser's prediction, or a short straight one
+    // from the last few milliseconds' speed. It is redrawn on every move, so
+    // a wrong guess lasts one frame.
     const q = C.toPage(e.clientX, e.clientY), tip = [q.x, q.y];
     const pred = e.getPredictedEvents ? e.getPredictedEvents() : [];
-    for (const ev of pred) { const r = C.toPage(ev.clientX, ev.clientY); tip.push(r.x, r.y); }
+    if (pred.length) {
+      for (const ev of pred) { const r = C.toPage(ev.clientX, ev.clientY); tip.push(r.x, r.y); }
+    } else {
+      const a = hist[0], b = hist[hist.length - 1], dt = b.t - a.t;
+      if (dt >= 6) {
+        let dx = (b.x - a.x) / dt * PREDICT_MS, dy = (b.y - a.y) / dt * PREDICT_MS;
+        const L = Math.hypot(dx, dy);
+        if (L > PREDICT_MAX) { dx *= PREDICT_MAX / L; dy *= PREDICT_MAX / L; }
+        if (L > 1) { const r = C.toPage(e.clientX + dx, e.clientY + dy); tip.push(r.x, r.y); }
+      }
+    }
     P().tip(tip);
   }
 
   function up(e) {
     if (e.pointerType === 'pen') penAt = performance.now();
+    if (e.pointerType === 'touch') down_.delete(e.pointerId);
     if (e.pointerId === claimId) {
       claimId = null;
       if (e.type === 'pointercancel') X().cancel(); else X().up();
@@ -214,6 +238,7 @@
     clearTimeout(longT);
     const pinched = g && g.pinched;
     g = null;
+    C.hold(false);
     const tp = tap; tap = null;
     const quick = tp && !tp.moved && !pinched && performance.now() - tp.t0 < TAP_MS && e.type !== 'pointercancel';
     if (quick && tp.n === 2) { U().undo(); U().undoHintSeen(); return; }
@@ -260,6 +285,7 @@
       if (!pinch && Math.hypot(c.x - g.cx, c.y - g.cy) <= PAN_SLOP) return;
       restart();
       g.panning = true;
+      C.hold(true);
     } else if (pinch) {
       restart();
     }
@@ -280,6 +306,7 @@
     if (Math.hypot(vx, vy) < 0.1) return;
     const v = C.scroll();
     let x = v.x, y = v.y, last = performance.now();
+    C.hold(true);
     const step = now => {
       const d = Math.min(32, now - last); last = now;
       x += vx * d; y += vy * d;
@@ -287,10 +314,11 @@
       const k = Math.pow(0.998, d);
       vx *= k; vy *= k;
       fling = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;
+      if (!fling) C.hold(false);
     };
     fling = requestAnimationFrame(step);
   }
-  function stopFling() { if (fling) cancelAnimationFrame(fling); fling = 0; }
+  function stopFling() { if (fling) { cancelAnimationFrame(fling); C.hold(false); } fling = 0; }
 
   // ---------- desktop: Ctrl/⌘ + wheel (Chrome and Firefox trackpad pinch) ----------
   function wheel(e) {
@@ -303,10 +331,12 @@
   }
 
   // Safari's gesture events: trackpad pinch on a Mac. On iPad the same events
-  // come from two fingers, which the pointer handlers already deal with.
+  // come from two fingers, which the pointer handlers already deal with, or
+  // ignore on purpose (a palm): any finger on the screen means they're not
+  // from a trackpad. (Letting them through made pinches fight themselves.)
   function gesture(e) {
     e.preventDefault();
-    if (touches.size || e.type === 'gestureend') { tg = null; return; }
+    if (down_.size || touches.size || e.type === 'gestureend') { tg = null; return; }
     if (e.type === 'gesturestart') {
       stopFling();
       const a = C.toPage(e.clientX, e.clientY);
