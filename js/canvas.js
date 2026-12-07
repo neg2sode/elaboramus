@@ -297,21 +297,31 @@
 
   // Drawing the whole page every frame made scrolling slow on pages with a
   // lot of ink. When only the scroll position changed since the last frame,
-  // the canvas shifts its own pixels and draws just the strip that came into
+  // the canvas shifts its own pixels and clears the strip that came into
   // view. Anything else (ink, zoom, selection, people's live strokes, the
   // eraser ring, the theme, the window) sets `dirty` and the page is drawn
   // in full.
-  let dirty = true, last = null;
+  //
+  // The ink in those strips is drawn gradually: at most FILL_MS a frame,
+  // the rest on the frames after. Drawing a strip whole could take 19 ms on
+  // a full page (over a frame at 60 a second, a visible hitch); now the
+  // scroll keeps its pace and the ink at the leading edge comes in a few
+  // frames late. `pending` holds groups of strips still being filled, each
+  // with the index in `list` it has reached; strips added to a group that
+  // hasn't started yet join it, so a long stroke crossing many thin strips
+  // is drawn once.
+  const FILL_MS = 3;
+  let dirty = true, last = null, pending = [];
   function invalidate() { dirty = true; schedule(); }
   function render() { dirty = true; draw(); }
 
   let drawMs = 0;                         // how long the last draw took (?debug)
   function draw() {
     const t0 = performance.now();
-    drawPage();
+    drawPage(t0);
     drawMs = performance.now() - t0;
   }
-  function drawPage() {
+  function drawPage(t0) {
     const ox = offX(), oy = offY();
     const quiet = !overlay && !others.size && !tags.size && !eraser;
     const dx = last ? ox - last.ox : 0, dy = last ? oy - last.oy : 0;
@@ -323,11 +333,16 @@
     }
     dirty = false;
     last = { ox, oy, s, w: cv.width, h: cv.height };
+    if (pending.length) {
+      fill(t0);
+      if (pending.length) schedule();
+    }
     drawLive();
     for (const fn of renderHooks) fn();
   }
 
-  // Move the page's pixels by (dx, dy) device px and draw what came into view.
+  // Move the page's pixels by (dx, dy) device px and clear what came into
+  // view; its ink is drawn by fill.
   function shift(dx, dy) {
     const Wd = cv.width, Hd = cv.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -337,23 +352,51 @@
     const rects = [];
     if (dy < 0) rects.push([0, Hd + dy, Wd, -dy]); else if (dy > 0) rects.push([0, 0, Wd, dy]);
     if (dx < 0) rects.push([Wd + dx, 0, -dx, Hd]); else if (dx > 0) rects.push([0, 0, dx, Hd]);
-    ctx.save();
-    ctx.beginPath();
-    for (const r of rects) ctx.rect(r[0], r[1], r[2], r[3]);
-    ctx.clip();
     ctx.fillStyle = pageColor;
-    ctx.fillRect(0, 0, Wd, Hd);
-    pageTransform(ctx);
-    const k = DPR * s, ox = offX(), oy = offY();
-    const boxes = rects.map(r => [(r[0] - ox) / k, (r[1] - oy) / k, (r[0] + r[2] - ox) / k, (r[1] + r[3] - oy) / k]);
-    for (const st of list) {
-      const b = st.b;
-      for (const q of boxes) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) { drawStroke(ctx, st); break; }
+    for (const r of rects) ctx.fillRect(r[0], r[1], r[2], r[3]);
+    // Strips still being filled moved with the pixels; drop those now off the canvas.
+    for (const g of pending) {
+      for (const r of g.rects) { r[0] += dx; r[1] += dy; }
+      g.rects = g.rects.filter(r => r[0] < Wd && r[1] < Hd && r[0] + r[2] > 0 && r[1] + r[3] > 0);
     }
-    ctx.restore();
+    pending = pending.filter(g => g.rects.length);
+    const lastG = pending[pending.length - 1];
+    if (lastG && lastG.next === 0) lastG.rects.push(...rects);
+    else pending.push({ rects, next: 0 });
+  }
+
+  // Draw the ink of pending strips, oldest first, until FILL_MS have passed
+  // since the frame began (at least one stroke a frame, so it always moves on).
+  function fill(t0) {
+    const k = DPR * s, ox = offX(), oy = offY();
+    let drew = false;
+    while (pending.length) {
+      const g = pending[0];
+      const boxes = g.rects.map(r => [(r[0] - ox) / k, (r[1] - oy) / k, (r[0] + r[2] - ox) / k, (r[1] + r[3] - oy) / k]);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath();
+      for (const r of g.rects) ctx.rect(r[0], r[1], r[2], r[3]);
+      ctx.clip();
+      pageTransform(ctx);
+      let out = false;
+      for (; g.next < list.length; g.next++) {
+        const b = list[g.next].b;
+        let hit = false;
+        for (const q of boxes) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) { hit = true; break; }
+        if (!hit) continue;
+        if (drew && performance.now() - t0 > FILL_MS) { out = true; break; }
+        drawStroke(ctx, list[g.next]);
+        drew = true;
+      }
+      ctx.restore();
+      if (out) return;
+      pending.shift();
+    }
   }
 
   function full() {
+    pending = [];
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = pageColor;
     ctx.fillRect(0, 0, cv.width, cv.height);
