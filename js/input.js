@@ -68,6 +68,9 @@
     sc.addEventListener('pointercancel', up);
     // No native touch behaviour on the page: no scroll, zoom, selection or Scribble.
     for (const t of ['touchstart', 'touchmove']) sc.addEventListener(t, e => e.preventDefault(), { passive: false });
+    sc.addEventListener('touchmove', e => {
+      if (debug && [...e.changedTouches].some(t => t.touchType === 'stylus')) debug.tm++;
+    }, { passive: true });
     sc.addEventListener('wheel', wheel, { passive: false });
     for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, gesture, { passive: false });
     sc.addEventListener('contextmenu', e => e.preventDefault());
@@ -205,8 +208,10 @@
   }
   // Behind ?debug: how many samples a second the browser hands over while
   // drawing, and how many per event (1 means no coalesced events).
-  const debug = new URLSearchParams(location.search).has('debug') ? { n: 0, ev: 0, t0: 0, el: null } : null;
+  let debug = null;
   function debugCount(e, k) {
+    if (debug === null) debug = new URLSearchParams(location.search).has('debug') ? { n: 0, ev: 0, tm: 0, t0: 0, el: null } : false;
+    if (!debug) return;
     const now = performance.now();
     if (!debug.el) {
       debug.el = document.createElement('div');
@@ -217,16 +222,17 @@
       if (debug.t0 && now - debug.t0 < 1200) {
         const sec = (now - debug.t0) / 1000;
         debug.el.textContent = e.pointerType + ': ' + Math.round(debug.n / sec) + ' samples/s, ' +
-          Math.round(debug.ev / sec) + ' events/s, coalesced ' + (e.getCoalescedEvents ? 'yes' : 'no');
+          Math.round(debug.ev / sec) + ' events/s, ' + Math.round(debug.tm / sec) + ' touchmove/s, coalesced ' +
+          (e.getCoalescedEvents ? 'yes' : 'no');
       }
-      debug.t0 = now; debug.n = 0; debug.ev = 0;
+      debug.t0 = now; debug.n = 0; debug.ev = 0; debug.tm = 0;
     }
     debug.n += k; debug.ev++;
   }
 
   function drawMove(e) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    if (debug) debugCount(e, evs.length || 1);
+    if (debug !== false) debugCount(e, evs.length || 1);
     for (const ev of evs.length ? evs : [e]) {
       P().move(pagePoint(ev));
       const t = Math.max(ev.timeStamp, hist[hist.length - 1].t + SAMPLE_MS);

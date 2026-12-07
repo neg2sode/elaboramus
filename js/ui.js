@@ -524,6 +524,13 @@
   }
 
   async function doRoute() {
+    // Options typed after the page link (#/page/…?debug) belong before the #.
+    const qi = location.hash.indexOf('?');
+    if (qi >= 0) {
+      const opts = new URLSearchParams(location.search);
+      for (const [k, v] of new URLSearchParams(location.hash.slice(qi + 1))) opts.set(k, v);
+      history.replaceState(null, '', location.pathname + '?' + opts + location.hash.slice(0, qi));
+    }
     // A pairing link: #482917 (a short code), or #<digits> / #p=<digits> (QR fallback)
     if (/^#(\d{6}|(p=)?\d{100,})$/.test(location.hash)) {
       const code = location.hash;
