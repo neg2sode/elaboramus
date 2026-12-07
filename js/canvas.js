@@ -165,6 +165,18 @@
     grow();
     invalidate();
   }
+  // One stroke added at the end of the list (a stroke just drawn here: it
+  // sorts last). It is drawn on top of what is there, which gives the same
+  // pixels as drawing the page again; the end of a stroke no longer redraws
+  // the whole window.
+  let added = [];
+  function appended(l) {
+    list = l;
+    const st = l[l.length - 1];
+    if (st.b[3] > bottom) { bottom = st.b[3]; grow(); }
+    if (!dirty) added.push(st);
+    schedule();
+  }
   // The live stroke is cleared on the next render, together with the commit,
   // so it never blinks out for a frame.
   function setLive(st) {
@@ -321,18 +333,49 @@
     drawPage(t0);
     drawMs = performance.now() - t0;
   }
+  // Most scroll frames don't move pixels at all: the page canvas is moved
+  // with a CSS transform (the GPU's job, nearly free), and the edge it
+  // uncovers shows the page background, the same colour as the paper. Every
+  // SHIFT_EVERY frames, or after SHIFT_MAX CSS px, the pixels are shifted for
+  // real and the strip's ink drawn (gradually, see fill). (cox, coy) is the
+  // view offset the canvas's pixels are drawn for.
+  const SHIFT_EVERY = 4, SHIFT_MAX = 128;
+  let cox = 0, coy = 0, since = 0;
+  const contentTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, cox, coy);
+  let cssDx = 0, cssDy = 0;
+  function offsetCanvas(dx, dy) {
+    if (dx === cssDx && dy === cssDy) return;
+    cssDx = dx; cssDy = dy;
+    cv.style.transform = dx || dy ? 'translate(' + dx / DPR + 'px,' + dy / DPR + 'px)' : '';
+  }
+
   function drawPage(t0) {
     const ox = offX(), oy = offY();
     const quiet = !overlay && !others.size && !tags.size && !eraser;
-    const dx = last ? ox - last.ox : 0, dy = last ? oy - last.oy : 0;
+    const dx = ox - cox, dy = oy - coy;
     if (!dirty && quiet && last && last.s === s && last.w === cv.width && last.h === cv.height &&
-        Math.abs(dx) < cv.width / 2 && Math.abs(dy) < cv.height / 2) {
-      if (dx || dy) shift(dx, dy);
+        Math.abs(dx) < cv.width / 2 && Math.abs(dy) < cv.height / 2 && !(added.length && pending.length)) {
+      since++;
+      const max = SHIFT_MAX * DPR;
+      if (dx || dy) {
+        if (added.length || since >= SHIFT_EVERY || Math.abs(dx) >= max || Math.abs(dy) >= max) {
+          shift(dx, dy);
+          since = 0;
+        } else {
+          schedule();                  // shift within SHIFT_EVERY frames, even if the scroll stops
+        }
+      }
+      if (added.length) {
+        contentTransform(ctx);
+        for (const st of added) drawStroke(ctx, st);
+      }
     } else {
       full();
     }
+    added = [];
     dirty = false;
-    last = { ox, oy, s, w: cv.width, h: cv.height };
+    last = { s, w: cv.width, h: cv.height };
+    offsetCanvas(ox - cox, oy - coy);
     if (pending.length) {
       fill(t0);
       if (pending.length) schedule();
@@ -349,6 +392,7 @@
     ctx.globalCompositeOperation = 'copy';
     ctx.drawImage(cv, dx, dy);
     ctx.globalCompositeOperation = 'source-over';
+    cox += dx; coy += dy;
     const rects = [];
     if (dy < 0) rects.push([0, Hd + dy, Wd, -dy]); else if (dy > 0) rects.push([0, 0, Wd, dy]);
     if (dx < 0) rects.push([Wd + dx, 0, -dx, Hd]); else if (dx > 0) rects.push([0, 0, dx, Hd]);
@@ -368,7 +412,7 @@
   // Draw the ink of pending strips, oldest first, until FILL_MS have passed
   // since the frame began (at least one stroke a frame, so it always moves on).
   function fill(t0) {
-    const k = DPR * s, ox = offX(), oy = offY();
+    const k = DPR * s, ox = cox, oy = coy;
     let drew = false;
     while (pending.length) {
       const g = pending[0];
@@ -378,7 +422,7 @@
       ctx.beginPath();
       for (const r of g.rects) ctx.rect(r[0], r[1], r[2], r[3]);
       ctx.clip();
-      pageTransform(ctx);
+      contentTransform(ctx);
       let out = false;
       for (; g.next < list.length; g.next++) {
         const b = list[g.next].b;
@@ -397,6 +441,7 @@
 
   function full() {
     pending = [];
+    cox = offX(); coy = offY(); since = 0;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = pageColor;
     ctx.fillRect(0, 0, cv.width, cv.height);
@@ -596,7 +641,7 @@
     scroll: () => ({ x: vx, y: vy }),
     hold,
     onFrame: fn => frameHooks.push(fn),
-    setList, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
+    setList, appended, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
     setEraser(e) { eraser = e; invalidate(); },
     onRender: fn => renderHooks.push(fn),
     renderRegion, inkBottom, thumbnail,

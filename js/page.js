@@ -168,7 +168,7 @@
     if (only && !list.some(x => x.id === only.id) && (!last || M.order(last, only) < 0)) {
       only.b = M.bbox(only);
       list.push(only);
-      C.setList(list);
+      C.appended(list);
     } else {
       rebuild();
     }

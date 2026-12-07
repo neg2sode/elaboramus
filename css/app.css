@@ -64,6 +64,7 @@ html, body {
 
 /* ---------- the page ---------- */
 #c, #live, #tip { position: fixed; left: 0; top: 0; display: block; }
+#c { will-change: transform; }   /* moved by a few px between scroll redraws (canvas.js) */
 #live-ink { pointer-events: none; }
 #scroller {
   position: fixed; inset: 0; overflow-y: auto; overflow-x: hidden;
