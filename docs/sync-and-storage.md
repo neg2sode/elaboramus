@@ -1,6 +1,6 @@
 # Elaboramus: sync, pairing and storage
 
-Dec 4, 2026
+Dec 4, 2026 · updated Dec 7, 2026
 
 ## Overview
 
@@ -113,7 +113,7 @@ Each device undoes only its own actions; other people's actions never enter its 
 
 - **Undo entries keep ids and copies** of the strokes they touch, as before/after pairs, so `restore` can resend strokes that already left the page. They are saved per page in `kv` under `undo:<page id>` (the last 200), so undo and redo survive a reload.
 - **Every undo and redo carries a new `t`**, so it settles the same way on every device even when someone else changed the same stroke meanwhile.
-- **The clipboard is per device**, in memory: Copy keeps the selected strokes; Paste places them at the tap point (or the visible centre).
+- **The clipboard is per device**: Copy keeps the selected strokes in `kv` under `clip`, so it works across pages, tabs and reloads. Paste reads it from storage each time (a tab in the background can miss the message that another tab copied) and places the strokes at the tap point (or the visible centre). A tab also reloads it when it comes to the front or opens a menu, so Paste is enabled correctly.
 - **Clear page** is not in the design; Select all + Delete covers it and is undoable.
 
 ## Storage
@@ -125,15 +125,17 @@ Every operation is saved to IndexedDB as it happens, one small record per stroke
 | `pages` | page id | The page record, plus the view (`x`, `y` in page units and `zoom`) and a small thumbnail (a PNG Blob, drawn when leaving the page) |
 | `strokes` | `[page id, stroke id]` | One stroke: `t`, `c`, `w`, `p` |
 | `gone` | `[page id, stroke id]` | A tombstone's `t` |
-| `kv` | name | `pens` (3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `pencilPrompted`, `lastPage`, `name` (this device's name for others) |
+| `kv` | name | `pens` (3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `eraser` (mode and size), `name` (this device's name for others), `clip` (the clipboard's strokes), `undo:<page id>` (undo and redo), `lastPage`, and the one-time flags `pencilPrompted`, `undoHinted`, `installHinted` |
 
 Database name `elaboramus`, version 1. `localStorage` holds only `elab.client`.
 
+- **What a stroke keeps.** Its points are smoothed before they are kept (see the design spec, How drawing feels) and rounded when the pen lifts, so live and saved copies on every device hold the same numbers. The predicted tip is never saved or sent.
 - **When it saves.** Each finished stroke is one `put`; an erase is a `delete` plus a tombstone; the writes from one animation frame share one transaction. Page records (edited time, scroll) are saved about 1 s after a change. A stroke still being drawn is not saved until the pen lifts.
 - **Opening a page** reads only its strokes (`getAll` on the key range `[pageId]` to `[pageId, '￿']`). Home reads only `pages`.
 - **Several tabs.** Each page has an address, `#/page/<id>`. Tabs announce every operation on a `BroadcastChannel('elaboramus')`. A tab showing the same page draws it; every tab refreshes its page list. Each tab writes only its own operations, and writing the same stroke twice is harmless.
 - **Joining from a code.** An invitation for a page not on this device creates an empty page with that id, name and secret, then joins and merges. The page keeps the same id on every device, so later reconnects merge instead of duplicating.
-- **Keeping data.** Call `navigator.storage.persist()` on first save, and suggest adding to the Home Screen (Safari may clear a site's storage after 7 days without a visit otherwise).
+- **Keeping data.** Call `navigator.storage.persist()` on first save, and suggest adding to the Home Screen once (Safari may clear a site's storage after 7 days without a visit otherwise).
+- **Offline.** A service worker (`sw.js`) keeps a copy of the app: the page from the network first (the cached copy when offline), deployed scripts (`?v=<sha>`) from the copy first. Each deploy is a new copy, and old ones are dropped. It handles only the site's own files, never the relay.
 - **Export** (page menu): PNG of the page, PDF (one image per page height), and `.elaboramus.json` with the page record and strokes for backup. Import accepts that JSON from Home.
 - **Migration from Paper.** If an IndexedDB database `paper` with key `doc` exists, import it once as a page named "Paper", scaled to the 1000-unit page width (see the open question below).
 

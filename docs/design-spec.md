@@ -1,6 +1,6 @@
 # Elaboramus: product and design spec
 
-Dec 4, 2026
+Dec 4, 2026 · updated Dec 7, 2026
 
 ## What it is and the rules
 
@@ -71,7 +71,7 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 - **Width and pressure:** four width presets (fine, medium, bold, broad). Tap the selected preset again for a slider to fine-tune. A Pressure switch below.
 - **Colours:** a 3 × 2 grid of colour slots. The selected slot has a ring and a small pencil badge.
 - **Pens:** always 3, drawn as pen shapes (a pointed nib when pressure is on, a flat tip when off); the selected one is raised.
-- **Footer:** "Draw with: Finger | Apple Pencil only". No standing hint text anywhere: controls explain themselves, and any hint is one-time or a short toast.
+- **Footer:** "Draw with: Finger | Apple Pencil only", followed by the current mode's scrolling ("Two fingers scroll" / "One finger scrolls"; kept by the owner, Dec 7, 2026, because it states the mode rather than instructing). Otherwise no standing hint text anywhere: controls explain themselves, and any hint is one-time or a short toast.
 
 **Page menu:**
 
@@ -86,7 +86,7 @@ Home also has **Import**, next to New page, for `.elaboramus.json` files. The to
 
 **Partner presence:** while someone draws, a small grey name tag (`raised` background, `sub` text) follows their pen tip and fades about 1 s after they lift it.
 
-**Pairing fallback screens:** a centred card with a large QR code, the page name, two numbered steps and Copy link / Scan their code; then a full-screen camera with corner brackets and "Point at the code on the other iPad". Shown only when the relay is unreachable.
+**Pairing fallback screens:** a centred card with a large QR code, the page name, two numbered steps and Copy link / Scan their code; then a full-screen camera with corner brackets and "Point at the code on the other device". Pairing copy says "device", not "iPad" (owner, Dec 7, 2026). Shown only when the relay is unreachable.
 
 ## Pens and colours
 
@@ -123,11 +123,17 @@ Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"to
 - **After a lasso:** a menu offers Copy, Duplicate, Colour (the six colour slots) and Delete (red). Dragging inside the loop moves the strokes; tapping outside ends the selection. No hint line under the loop. Select and Add space show a short toast when chosen ("Draw a loop to select", "Drag down to add space").
 - **Keyboard:** ⌘A select all, ⌘C copy, ⌘X cut, ⌘V paste, ⌘D duplicate, Delete removes the selection, Esc ends it.
 - **First Apple Pencil seen:** show a one-time prompt, "Apple Pencil detected. Use it for drawing and fingers for scrolling?" with Switch and Not now.
-- **Palm rejection:** in Apple Pencil only mode, touches are ignored for drawing while the Pencil is down.
+- **Palm rejection:** a touch is ignored when it starts within 350 CSS px of the Pencil while the Pencil is down or hovering, or within 0.5 s after; a finger of the other hand, further away, still scrolls at once. A finger stroke that the Pencil interrupts is dropped. Safari's own pinch events are ignored whenever any finger is down, so ignored palms can't move the page either.
 - **Undo** covers only this device's own actions (see the sync doc). A first-use hint says "Tap with two fingers to undo".
 - **System undo workaround:** keep a hidden text field focused with `inputmode="none"`, make one invisible edit in it per drawing action so the system undo stack has entries, and handle `beforeinput` events with `inputType` `historyUndo` / `historyRedo` by cancelling them and running Elaboramus's own undo or redo. Fragile: build it last, behind a flag. (Built in milestone 3: add `?sysundo` to the address to turn it on, e.g. `https://<site>/?sysundo#/`.)
 - **Keyboard (iPad keyboard or desktop):** ⌘Z / Ctrl+Z undo, ⇧⌘Z / Ctrl+Y redo, P pen, E eraser, 1–3 pens, ⌘+ / ⌘− / ⌘0 zoom.
 - **Apple Pencil double-tap and squeeze** are not available to web pages, so they do nothing.
+
+**How drawing feels** (core drawing work, Dec 7, 2026):
+
+- **Smoothing.** Before a point is kept, its position is the mean of the raw points from the last 10 ms and its pressure is smoothed over time (25 ms time constant). The Pencil's 240 Hz points lose their noise (they showed as small bumps and kinks); a finger's 60–120 Hz points pass unchanged. Points sharing a timestamp, as Safari can batch them, count as one Pencil sample (4 ms) apart. Kept points are at least 1 CSS px apart, and a stroke ends exactly where the pen lifted.
+- **Latency.** The newest piece of a stroke is drawn at once, through the pen's latest position and a short prediction: the browser's (`getPredictedEvents`) where offered, otherwise straight ahead at the current speed, 24 ms (at most 40 px) for the Pencil and 14 ms (28 px) for fingers and mice. The prediction is redrawn on every move and never saved, so a wrong guess lasts one frame.
+- **Panning and zooming.** They settle once per frame, after every finger has moved. A pan starts after 10 px of travel and then catches up with the fingers; two fingers pan without zooming until their spread changes by 6%, and zooming then starts from there, without a jump. Scrolling moves the pixels already drawn and draws only the strip that comes into view.
 
 ## Page width, devices and accessibility
 
@@ -139,8 +145,8 @@ Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"to
 | iPad without Pencil | Finger mode (the default) |
 | iPhone | Same page, scaled to the narrow width. Same three-button toolbar; panels become sheets from the bottom. Not yet designed |
 | Mac or PC browser | Mouse or trackpad draws; keyboard shortcuts; panels as on iPad |
-| Home Screen app | Full screen, no tabs. Encourage adding to the Home Screen, because Safari may clear site storage after 7 days without a visit otherwise |
+| Home Screen app | Full screen, no tabs, opens offline. In iPad and iPhone Safari, a one-time toast suggests adding it, the first time someone returns to Home from a page with ink, because Safari may clear site storage after 7 days without a visit otherwise |
 
-**Accessibility.** Every control is a real `button`, `a`, `input` or `label`, and icon-only buttons have an `aria-label` ("Page menu, 2 people drawing", "Pen. Tap again for pen settings"). Text meets 4.5:1 contrast. Selected states also set `aria-pressed`, `aria-checked` or `aria-expanded`.
+**Accessibility.** Every control is a real `button`, `a`, `input` or `label`, and icon-only buttons have an `aria-label` ("Page menu, 2 people drawing", "Pen. Tap again for pen settings"). Text meets 4.5:1 contrast. Selected states also set `aria-pressed`, `aria-checked` or `aria-expanded`. Arrow keys (and Home / End) move within radio groups and menus; a panel or menu opened from the keyboard takes focus, and Escape closes it and gives focus back to its button. Focus outlines show on every control. Reduced motion turns off transitions. The canvas is labelled with the page name.
 
-**Copy.** Plain and short, in sentence case: "Draw together", "Scan to join this page", "Couldn't connect. Use the same Wi-Fi, or a phone hotspot.", "Add to Home Screen to keep your pages."
+**Copy.** Plain and short, in sentence case: "Draw together", "Scan to join this page", "Couldn't connect. Use the same Wi-Fi, or a phone hotspot.", "To keep your pages safe and open them offline, add Elaboramus to your Home Screen from the Share menu.

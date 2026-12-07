@@ -1,6 +1,6 @@
 # Elaboramus: build plan
 
-Dec 4, 2026
+Dec 4, 2026 · updated Dec 7, 2026
 
 ## How to use these docs
 
@@ -28,13 +28,13 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | --- | --- |
 | `index.html` | Markup for Home, the page view, toolbar, pen panel, page menu, tap menu, selection menu and pairing screens; loads the scripts |
 | `css/app.css` | Tokens as CSS custom properties for light and dark (`prefers-color-scheme`), and all styles |
-| `js/model.js` | Pure functions: stroke ids, the `t` clock, merge, tombstones, undo entries, colour flipping. No DOM, so Node can test it |
+| `js/model.js` | Pure functions: stroke ids, the `t` clock, merge, tombstones, undo entries, colour flipping, stroke outlines, input smoothing. No DOM, so Node can test it |
 | `js/store.js` | IndexedDB: pages, strokes, tombstones, `kv`; `BroadcastChannel` between tabs; persist and migration from Paper |
-| `js/canvas.js` | Drawing and rendering (from Paper's code): page units and scaling, live strokes, thumbnails |
+| `js/canvas.js` | Drawing and rendering (from Paper's code): page units and scaling, the view's exact scroll offsets, scrolling by shifting drawn pixels, three layers (the page; the live stroke and its predicted tip, sharing one opacity), thumbnails |
 | `js/page.js` | The open page: its sheet, the `t` clock, undo and redo, turning gestures into operations that are shown and saved |
 | `js/select.js` | Lasso, moving a selection, Add space, the clipboard, and Copy, Duplicate, Colour, Delete, Paste, Select all |
 | `js/files.js` | Export (PNG, PDF with one image per A4 page, `.elaboramus.json`) and Import; the PDF writer runs in Node for tests |
-| `js/input.js` | Pointer and touch handling: finger vs Pencil modes, gestures, eraser, lasso, keyboard shortcuts |
+| `js/input.js` | Pointer and touch handling: finger vs Pencil modes, gestures, palm rejection, pan and pinch once per frame, tip prediction, eraser, lasso, keyboard shortcuts |
 | `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#<6-digit code>`, `#<pairing digits>`) |
 | `js/peers.js` | The sync protocol over any transport (`send`, `buffered`, `close`): messages, `peers`, merge, live strokes, fragments, backpressure, hub forwarding; also the in-memory test pipe. Runs in Node. WebRTC links (milestone 6) are transports for it |
 | `js/relay.js` | The swappable relay client (ntfy.sh): `open`, `publish`, `post`, `close`; short codes (PBKDF2), page secrets (HKDF), AES-GCM via Web Crypto |
@@ -70,6 +70,13 @@ Build alone-on-one-device first, then sync without a network, then real connecti
    - Built Dec 7, 2026, except the iPhone layout (postponed by the owner): offline copy (`sw.js`, manifest, icons), the one-time Add to Home Screen hint, keyboard focus and arrow keys in menus and pickers, reduced motion. `navigator.storage.persist()` was already in `store.js`.
    - Done when: the on-device checklist below passes on iPad, iPhone and one desktop browser.
 
+### After milestone 8
+
+Elaboramus is useful as it is (owner, Dec 7, 2026). Improvements now come in two rounds:
+
+1. **Core drawing** (Dec 7, 2026, done and tested by the owner on iPad): lower latency (immediate tip, prediction), Pencil lines without bumps or kinks (input smoothing), finer curves, smooth pinch (once per frame, dead zones, Safari's own pinch ignored), faster scrolling (shifting drawn pixels), palm rejection near the Pencil, and a clipboard that works across pages, tabs and reloads. Details in `design-spec.md`, How drawing feels.
+2. **UI** (next). Ideas so far: several pages open as tabs inside Elaboramus instead of Safari tabs. The iPhone layout (milestone 8) waits for this round.
+
 ## Tests and on-device checks
 
 Run `node --test test/` before every commit. The tests cover `js/model.js` and the sync protocol over the test transport:
@@ -83,6 +90,7 @@ Run `node --test test/` before every commit. The tests cover `js/model.js` and t
 - QR code format round-trip (numeric codes), QR size, and rejection of other text
 - relay messages: encrypt with one secret, fail to decrypt with another
 - the offline copy lists every file `index.html` loads, and the manifest's icons exist
+- input smoothing: a fast pen is averaged over its window, a finger is unchanged, pressure follows time however often points come, and points sharing a timestamp are spaced one sample apart
 - the mesh over a fake relay: 2 and 4 devices link to everyone, a fifth hears the page is full, dropped and one-sided links come back, `bye` stops retries, retries stop after the last step
 
 Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and 8 done, check:
@@ -98,6 +106,9 @@ Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and
 - [ ] Added to the Home Screen, with Airplane mode on: the app opens, pages show, drawing works
 - [ ] After a new deploy, the second visit shows the new version
 - [ ] Desktop: every toolbar button, panel and menu works with Tab, arrow keys, Enter and Escape
+- [ ] Apple Pencil lines are as smooth as finger lines, and the tip keeps up without overshooting turns
+- [ ] Pinching and scrolling stay under the fingers, with a palm resting and right after writing
+- [ ] Copy in one Safari tab, paste in another (and after a reload)
 
 ## Deploy
 
