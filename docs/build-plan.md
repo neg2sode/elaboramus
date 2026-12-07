@@ -30,7 +30,7 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `css/app.css` | Tokens as CSS custom properties for light and dark (`prefers-color-scheme`), and all styles |
 | `js/model.js` | Pure functions: stroke ids, the `t` clock, merge, tombstones, undo entries, colour flipping, stroke outlines, input smoothing. No DOM, so Node can test it |
 | `js/store.js` | IndexedDB: pages, strokes, tombstones, `kv`; `BroadcastChannel` between tabs; persist and migration from Paper |
-| `js/canvas.js` | Drawing and rendering (from Paper's code): page units and scaling, the view's exact scroll offsets, scrolling by moving a canvas drawn beyond the window (a CSS transform), three layers (the page; the live stroke and its predicted tip, sharing one opacity), thumbnails |
+| `js/canvas.js` | Drawing and rendering (from Paper's code): page units and scaling, the view's exact scroll offsets, scrolling by shifting drawn pixels, three layers (the page; the live stroke and its predicted tip, sharing one opacity), thumbnails |
 | `js/page.js` | The open page: its sheet, the `t` clock, undo and redo, turning gestures into operations that are shown and saved |
 | `js/select.js` | Lasso, moving a selection, Add space, the clipboard, and Copy, Duplicate, Colour, Delete, Paste, Select all |
 | `js/files.js` | Export (PNG, PDF with one image per A4 page, `.elaboramus.json`) and Import; the PDF writer runs in Node for tests |

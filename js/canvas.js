@@ -113,12 +113,9 @@
     const v = getView();
     DPR = window.devicePixelRatio || 1;
     W = innerWidth; H = innerHeight;
-    MX = Math.round(W * DPR * OVER_X); MY = Math.round(H * DPR * OVER_Y);
-    for (const c of [lv, tv]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
-    cv.width = Math.round(W * DPR) + 2 * MX; cv.height = Math.round(H * DPR) + 2 * MY;
+    for (const c of [cv, lv, tv]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
     tipRect = null;
-    for (const c of [lv, tv]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
-    cv.style.width = cv.width / DPR + 'px'; cv.style.height = cv.height / DPR + 'px';
+    for (const c of [cv, lv, tv]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
     layout();
     place(v.x * s, v.y * s);
     render();
@@ -197,7 +194,7 @@
   function drawTag(name, x, y, alpha) {
     const p = toScreen(x, y);
     ctx.save();
-    ctx.setTransform(DPR, 0, 0, DPR, ax + MX - offX(), ay + MY - offY());   // window CSS px on the page canvas
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.globalAlpha = alpha;
     ctx.font = '500 13px -apple-system, system-ui, sans-serif';
     const w = Math.ceil(ctx.measureText(name).width) + 20, h = 26, tx = p.x + 10, ty = p.y + 10;
@@ -298,102 +295,57 @@
   const offX = () => Math.round(DPR * left()), offY = () => Math.round(-DPR * vy);
   const pageTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, offX(), offY());
 
-  // Scrolling. Redrawing the strip that scrolled into view on every frame
-  // still flickered on pages with a lot of ink: every long stroke crossing
-  // the strip was filled again, whole, every frame. So the page canvas is
-  // larger than the window by a margin on each side (MX, MY device px), drawn
-  // ahead, and a scroll only moves it with a CSS transform, which the GPU does
-  // without drawing. Once the view has moved half a margin, the canvas shifts
-  // its own pixels and draws the strip that came in: once every quarter
-  // screen of scrolling rather than every frame. (ax, ay) is the view offset
-  // (offX, offY) the canvas was last lined up with.
-  const OVER_X = 0.125, OVER_Y = 0.5;          // margin, as a part of the window's width and height
-  let MX = 0, MY = 0, ax = 0, ay = 0;
-  const mainTransform = g => { const k = DPR * s; g.setTransform(k, 0, 0, k, ax + MX, ay + MY); };
-  function placeCanvas() {
-    cv.style.transform = 'translate(' + (offX() - ax - MX) / DPR + 'px,' + (offY() - ay - MY) / DPR + 'px)';
-  }
-
   // Drawing the whole page every frame made scrolling slow on pages with a
   // lot of ink. When only the scroll position changed since the last frame,
-  // the canvas moves (see above). Anything else (ink, zoom, selection,
-  // people's live strokes, the eraser ring, the theme, the window) sets
-  // `dirty` and the window's part of the page is drawn again; the margins
-  // (`stale`) follow a rectangle at a time while nothing is being drawn, or
-  // all at once if a scroll starts first. A full redraw of the larger canvas
-  // after every stroke made the end of a stroke stall on full pages.
-  let dirty = true, last = null, stale = [];
+  // the canvas shifts its own pixels and draws just the strip that came into
+  // view. Anything else (ink, zoom, selection, people's live strokes, the
+  // eraser ring, the theme, the window) sets `dirty` and the page is drawn
+  // in full.
+  let dirty = true, last = null;
   function invalidate() { dirty = true; schedule(); }
   function render() { dirty = true; draw(); }
 
+  let drawMs = 0;                         // how long the last draw took (?debug)
   function draw() {
+    const t0 = performance.now();
+    drawPage();
+    drawMs = performance.now() - t0;
+  }
+  function drawPage() {
     const ox = offX(), oy = offY();
     const quiet = !overlay && !others.size && !tags.size && !eraser;
-    const same = last && last.s === s && last.w === cv.width && last.h === cv.height;
-    if (!dirty && quiet && same) {
-      const dx = ox - ax, dy = oy - ay;
-      if (stale.length && (dx || dy)) {
-        // Margins coming into view are drawn now; the rest can wait.
-        const vx0 = MX - dx, vy0 = MY - dy, vx1 = vx0 + W * DPR, vy1 = vy0 + H * DPR;
-        const now = stale.filter(r => r[0] < vx1 && r[0] + r[2] > vx0 && r[1] < vy1 && r[1] + r[3] > vy0);
-        if (now.length) { drawRects(now); stale = stale.filter(r => !now.includes(r)); }
-      }
-      if (Math.abs(dx) > MX / 2 || Math.abs(dy) > MY / 2) {
-        if (Math.abs(dx) < cv.width && Math.abs(dy) < cv.height) shift(dx, dy); else full();
-      }
+    const dx = last ? ox - last.ox : 0, dy = last ? oy - last.oy : 0;
+    if (!dirty && quiet && last && last.s === s && last.w === cv.width && last.h === cv.height &&
+        Math.abs(dx) < cv.width / 2 && Math.abs(dy) < cv.height / 2) {
+      if (dx || dy) shift(dx, dy);
     } else {
       full();
     }
-    if (stale.length && quiet) fillLater();
     dirty = false;
-    last = { s, w: cv.width, h: cv.height };
-    placeCanvas();
+    last = { ox, oy, s, w: cv.width, h: cv.height };
     drawLive();
     for (const fn of renderHooks) fn();
   }
 
-  // Draw the margins a rectangle at a time, waiting while a stroke is drawn.
-  let fillT = 0;
-  function fillLater() {
-    if (fillT) return;
-    fillT = setTimeout(() => {
-      fillT = 0;
-      if (!stale.length) return;
-      if (!live) drawRects([stale.shift()]);
-      if (stale.length) fillLater();
-    }, 120);
-  }
-
-  // Move the canvas's pixels by (dx, dy) device px, line it up with the view
-  // again, and draw what came into the margin.
+  // Move the page's pixels by (dx, dy) device px and draw what came into view.
   function shift(dx, dy) {
-    const Wc = cv.width, Hc = cv.height;
+    const Wd = cv.width, Hd = cv.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'copy';
     ctx.drawImage(cv, dx, dy);
     ctx.globalCompositeOperation = 'source-over';
-    ax += dx; ay += dy;
     const rects = [];
-    if (dy < 0) rects.push([0, Hc + dy, Wc, -dy]); else if (dy > 0) rects.push([0, 0, Wc, dy]);
-    if (dx < 0) rects.push([Wc + dx, 0, -dx, Hc]); else if (dx > 0) rects.push([0, 0, dx, Hc]);
-    // Margins not drawn yet moved along with the pixels.
-    stale = stale.map(r => [r[0] + dx, r[1] + dy, r[2], r[3]]).filter(r => r[0] < Wc && r[1] < Hc && r[0] + r[2] > 0 && r[1] + r[3] > 0);
-    drawRects(rects);
-  }
-
-  // Draw the page's strokes in canvas rectangles [x, y, w, h] (device px).
-  function drawRects(rects) {
-    if (!rects.length) return;
+    if (dy < 0) rects.push([0, Hd + dy, Wd, -dy]); else if (dy > 0) rects.push([0, 0, Wd, dy]);
+    if (dx < 0) rects.push([Wd + dx, 0, -dx, Hd]); else if (dx > 0) rects.push([0, 0, dx, Hd]);
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.beginPath();
     for (const r of rects) ctx.rect(r[0], r[1], r[2], r[3]);
     ctx.clip();
     ctx.fillStyle = pageColor;
-    ctx.fillRect(0, 0, cv.width, cv.height);
-    mainTransform(ctx);
-    const k = DPR * s, bx = ax + MX, by = ay + MY;
-    const boxes = rects.map(r => [(r[0] - bx) / k, (r[1] - by) / k, (r[0] + r[2] - bx) / k, (r[1] + r[3] - by) / k]);
+    ctx.fillRect(0, 0, Wd, Hd);
+    pageTransform(ctx);
+    const k = DPR * s, ox = offX(), oy = offY();
+    const boxes = rects.map(r => [(r[0] - ox) / k, (r[1] - oy) / k, (r[0] + r[2] - ox) / k, (r[1] + r[3] - oy) / k]);
     for (const st of list) {
       const b = st.b;
       for (const q of boxes) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) { drawStroke(ctx, st); break; }
@@ -401,22 +353,11 @@
     ctx.restore();
   }
 
-  // Draw the window's part of the page, lining the canvas up with the view;
-  // the margins are left for later (stale).
   function full() {
-    ax = offX(); ay = offY();
-    const Wd = Math.round(W * DPR), Hd = Math.round(H * DPR);
-    // Bottom and top first: scrolling is mostly up and down.
-    stale = [
-      [0, MY + Hd, cv.width, cv.height - MY - Hd], [0, 0, cv.width, MY],
-      [0, MY, MX, Hd], [MX + Wd, MY, cv.width - MX - Wd, Hd],
-    ].filter(r => r[2] > 0 && r[3] > 0);
-    ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.beginPath(); ctx.rect(MX, MY, Wd, Hd); ctx.clip();
     ctx.fillStyle = pageColor;
     ctx.fillRect(0, 0, cv.width, cv.height);
-    mainTransform(ctx);
+    pageTransform(ctx);
     const x0 = -left() / s, x1 = (W - left()) / s;
     const y0 = vy / s, y1 = (vy + H) / s;
     const visible = (b, dx, dy) => b[1] + dy < y1 && b[3] + dy > y0 && b[0] + dx < x1 && b[2] + dx > x0;
@@ -429,7 +370,7 @@
     if (lifted) {
       ctx.translate(ov.dx, ov.dy);
       for (const st of list) if (lifted.has(st.id) && visible(st.b, ov.dx, ov.dy)) drawStroke(ctx, st);
-      mainTransform(ctx);
+      pageTransform(ctx);
     }
     const now = performance.now();
     for (const [id, st] of others) {
@@ -453,7 +394,6 @@
       if (left <= 0) { tags.delete(id); continue; }
       drawTag(t.name, t.x, t.y, Math.min(1, left / 400));
     }
-    ctx.restore();
     if (tags.size) invalidate();
   }
 
@@ -560,7 +500,7 @@
     }
     if (o.lasso && o.lasso.length >= 4) { path(o.lasso, false); ctx.stroke(); }
     if (o.line !== undefined && o.line !== null) {
-      const xa = -(left() + W) / s, xb = (2 * W - left()) / s;   // across the margins too
+      const xa = -left() / s, xb = (W - left()) / s;
       for (const y of o.dy ? [o.line, o.line + o.dy] : [o.line]) {
         ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(xb, y); ctx.stroke();
       }
@@ -620,6 +560,7 @@
     isDark: () => dark,
     pageColor: () => pageColor,
     scale: () => s,
+    drawMs: () => drawMs,
     zoom: () => zoom,
     size: () => ({ w: W, h: H }),
   };

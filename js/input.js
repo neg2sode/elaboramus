@@ -200,6 +200,7 @@
       if (tap && Math.hypot(t.x - t.x0, t.y - t.y0) > TAP_MOVE) { tap.moved = true; clearTimeout(longT); }
       if (e.pointerId === drawId) { drawMove(e); return; }
       trackDue = true;
+      if (debug) debug.moves = (debug.moves || 0) + 1;
       C.schedule();
       return;
     }
@@ -250,6 +251,37 @@
       debug.t0 = now; debug.n = 0; debug.ev = 0; debug.tm = 0; debug.dup = 0;
     }
     debug.n += k; debug.ev++;
+  }
+
+  // Behind ?debug, while scrolling: frames a second, frames that came late
+  // (over 1.5 refreshes after the one before), the slowest page draw and
+  // finger moves a second. The readout is shown after scrolling stops.
+  function debugScroll() {
+    if (debug === null) debug = new URLSearchParams(location.search).has('debug') ? { n: 0, ev: 0, tm: 0, dup: 0, t0: 0, el: null } : false;
+    if (!debug) return;
+    if (!debug.el) {
+      debug.el = document.createElement('div');
+      debug.el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9;font:12px ui-monospace,monospace;color:var(--sub);pointer-events:none';
+      document.body.appendChild(debug.el);
+    }
+    const now = performance.now(), d = debug.sc || (debug.sc = { t0: now, at: now, frames: 0, late: 0, worst: 0, gaps: [] });
+    if (now - d.at > 200) { d.t0 = now; d.frames = 0; d.late = 0; d.worst = 0; d.gaps = []; debug.moves = 0; }
+    else {
+      const gap = now - d.at;
+      d.gaps.push(gap);
+      if (d.gaps.length > 20) d.gaps.shift();
+      const usual = [...d.gaps].sort((a, b) => a - b)[d.gaps.length >> 1];
+      if (gap > usual * 1.5) d.late++;
+    }
+    d.at = now; d.frames++;
+    d.worst = Math.max(d.worst, C.drawMs());
+    clearTimeout(d.show);
+    d.show = setTimeout(() => {
+      const sec = (d.at - d.t0) / 1000;
+      if (sec < 0.3) return;
+      debug.el.textContent = 'scroll: ' + Math.round(d.frames / sec) + ' frames/s, ' + d.late + ' late of ' + d.frames +
+        ', slowest draw ' + d.worst.toFixed(1) + ' ms, ' + Math.round((debug.moves || 0) / sec) + ' finger moves/s';
+    }, 250);
   }
 
   function drawMove(e) {
@@ -336,6 +368,7 @@
   }
   function track() {
     trackDue = false;
+    if (debug !== false) debugScroll();
     if (!g) return;
     const c = spread();
     const two = touches.size > 1 && g.d0 > 20;
@@ -374,6 +407,7 @@
     let x = v.x, y = v.y, last = performance.now();
     C.hold(true);
     const step = now => {
+      if (debug !== false) debugScroll();
       const d = Math.min(32, now - last); last = now;
       x += vx * d; y += vy * d;
       C.scrollTo(x, y);
