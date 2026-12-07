@@ -80,6 +80,7 @@
   const capture = e => { try { sc.setPointerCapture(e.pointerId); } catch (err) {} };
   function pagePoint(e) {
     const q = C.toPage(e.clientX, e.clientY);
+    q.t = e.timeStamp;
     q.pr = e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5)
       : e.pointerType === 'mouse' && force > 0 ? forcePressure(force) : 0.5;
     return q;

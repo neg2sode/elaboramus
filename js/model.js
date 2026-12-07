@@ -64,6 +64,32 @@
 
   const widthAt = (s, pr) => s.w * (0.3 + 1.4 * pr);
 
+  // ---------- input smoothing ----------
+  // An Apple Pencil reports a point every few milliseconds, each with a little
+  // noise in position and pressure, which showed as small bumps along its
+  // lines (a finger, at a point every 8–16 ms, didn't). Before a point is
+  // kept: its position is the mean of the raw points from the last `windowMs`
+  // (one point for a finger, so fingers are unchanged), and its pressure is
+  // smoothed over time with time constant `tauMs`, however often it comes.
+  // Points are {x, y, pr, t} with t in ms.
+  function smoother(windowMs, tauMs) {
+    const buf = [];
+    let pr = null, lastT = 0;
+    return function push(q) {
+      buf.push(q);
+      while (buf.length > 1 && q.t - buf[0].t > windowMs) buf.shift();
+      if (pr === null) pr = q.pr;
+      else {
+        const dt = Math.max(0, q.t - lastT);
+        pr += (q.pr - pr) * (1 - Math.exp(-dt / tauMs));
+      }
+      lastT = q.t;
+      let x = 0, y = 0;
+      for (const b of buf) { x += b.x; y += b.y; }
+      return { x: x / buf.length, y: y / buf.length, pr, t: q.t };
+    };
+  }
+
   // ---------- stroke geometry ----------
   // A stroke's centre line runs through the midpoints of its points, curving
   // (quadratically) around each point: piece 0 is the straight head from the
@@ -611,7 +637,7 @@
     PAGE_W,
     exportPage, parseExport,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
+    clock, order, clean, roundPoints, widthAt, smoother, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
     sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,

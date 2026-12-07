@@ -437,3 +437,27 @@ test('ties: two different versions of a stroke with the same t settle the same i
   assert.deepEqual(A.strokes.get('a:1'), B.strokes.get('a:1'));
   assert.ok(!M.put(A, { ...A.strokes.get('a:1') }), 'the same version again is a no-op');
 });
+
+test('smoother: averages a fast pen over the window, leaves a slow finger alone, smooths pressure by time', () => {
+  const pen = M.smoother(10, 25);
+  pen({ x: 0, y: 0, pr: 0.5, t: 0 });
+  pen({ x: 1, y: 0, pr: 0.5, t: 4 });
+  const a = pen({ x: 2, y: 3, pr: 0.5, t: 8 });
+  assert.equal(a.x, 1);
+  assert.equal(a.y, 1);
+  const finger = M.smoother(10, 25);
+  finger({ x: 0, y: 0, pr: 0.5, t: 0 });
+  const b = finger({ x: 5, y: 7, pr: 0.5, t: 16 });
+  assert.deepEqual([b.x, b.y], [5, 7]);
+  // A jump in pressure is followed, not copied: about 1 - e^-1 of the way after 25 ms.
+  const p = M.smoother(10, 25);
+  p({ x: 0, y: 0, pr: 0.2, t: 0 });
+  const c = p({ x: 0, y: 0, pr: 0.8, t: 25 });
+  assert.ok(Math.abs(c.pr - (0.2 + 0.6 * (1 - Math.exp(-1)))) < 1e-9);
+  // However often points come, the same time gives the same pressure.
+  const q = M.smoother(10, 25);
+  q({ x: 0, y: 0, pr: 0.2, t: 0 });
+  let d;
+  for (let t = 5; t <= 25; t += 5) d = q({ x: 0, y: 0, pr: 0.8, t });
+  assert.ok(Math.abs(d.pr - c.pr) < 1e-9);
+});

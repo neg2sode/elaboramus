@@ -11,6 +11,8 @@
   let list = [];                       // strokes in drawing order, each with a bbox `b`
   let undoSt = [], redoSt = [];
   let cur = null, lastPr = 0.5;        // stroke being drawn
+  let smooth = null, lastRaw = null;   // its input smoothing (model.js smoother), and the pen's newest raw position
+  const SMOOTH_MS = 10, PRESSURE_MS = 25, MIN_STEP = 1;   // ms, ms, CSS px between kept points
   let sent = 0, sendT = 0;             // points of `cur` already announced
   let erasing = null, lastQ = null;    // eraser gesture: original id -> { s, pieces: what is left, shown meanwhile }
   let saveT = 0, thumbFor = '', undoDirty = false;
@@ -210,6 +212,8 @@
       return;
     }
     const pen = ui().pen();
+    smooth = M.smoother(SMOOTH_MS, PRESSURE_MS);
+    lastRaw = smooth({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
     lastPr = pen.pr ? q.pr : 0.5;
     cur = { id: M.strokeId(client, seq++), c: pen.c, w: pen.w, pr: pen.pr, p: [q.x, q.y, lastPr] };
     C.setLive(cur);
@@ -222,10 +226,12 @@
   function move(q) {
     if (erasing) { eraseAt(q); return; }
     if (!cur) return;
+    const a = smooth({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
+    lastRaw = { x: q.x, y: q.y, pr: a.pr };
     const p = cur.p, n = p.length;
-    if (Math.hypot(q.x - p[n - 3], q.y - p[n - 2]) < 0.6 / C.scale()) return;
-    lastPr = cur.pr ? lastPr * 0.65 + q.pr * 0.35 : 0.5;
-    p.push(q.x, q.y, lastPr);
+    if (Math.hypot(a.x - p[n - 3], a.y - p[n - 2]) < MIN_STEP / C.scale()) return;
+    lastPr = cur.pr ? a.pr : 0.5;
+    p.push(a.x, a.y, lastPr);
     C.paintLive();
     if (!sendT) sendT = setTimeout(sendPoints, 40);
   }
@@ -246,6 +252,12 @@
 
   function up() {
     if (cur) {
+      // The stroke ends exactly where the pen lifted (smoothing trails a little).
+      const p = cur.p, n = p.length;
+      if (lastRaw && n >= 3 && Math.hypot(lastRaw.x - p[n - 3], lastRaw.y - p[n - 2]) > 0.05) {
+        p.push(lastRaw.x, lastRaw.y, cur.pr ? lastRaw.pr : 0.5);
+      }
+      lastRaw = null;
       clearTimeout(sendT); sendT = 0;
       sendPoints();
       const s = { id: cur.id, t: clk.next(), c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };

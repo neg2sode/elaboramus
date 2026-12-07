@@ -63,6 +63,7 @@
 
   // ---------- theme ----------
   function readTheme() {
+    dirty = true;
     const css = getComputedStyle(document.documentElement);
     const v = css.getPropertyValue('--page').trim();
     pageColor = /^#[0-9a-f]{3,8}$/i.test(v) ? v : '#f7f7f7';
@@ -138,7 +139,7 @@
     zoom = clampZoom(v.zoom);
     layout();
     place((v.x || 0) * s, (v.y || 0) * s);
-    schedule();
+    invalidate();
   }
 
   // Zoom so that page point (ax, ay) sits under window point (cx, cy).
@@ -162,7 +163,7 @@
     for (const st of list) if (st.b[3] > b) b = st.b[3];
     bottom = b;
     grow();
-    schedule();
+    invalidate();
   }
   // The live stroke is cleared on the next render, together with the commit,
   // so it never blinks out for a frame.
@@ -185,9 +186,9 @@
       }
       others.delete(id);
     }
-    schedule();
+    invalidate();
   }
-  function clearOthers() { others.clear(); tags.clear(); schedule(); }
+  function clearOthers() { others.clear(); tags.clear(); invalidate(); }
 
   // A small grey tag with the person's name, just past their pen tip.
   function drawTag(name, x, y, alpha) {
@@ -289,9 +290,64 @@
     }
   }
 
-  const pageTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, DPR * left(), -DPR * vy);
+  // The page sits on whole device pixels, so a scroll can move what is
+  // already drawn instead of drawing it again (see draw).
+  const offX = () => Math.round(DPR * left()), offY = () => Math.round(-DPR * vy);
+  const pageTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, offX(), offY());
 
-  function render() {
+  // Drawing the whole page every frame made scrolling slow on pages with a
+  // lot of ink. When only the scroll position changed since the last frame,
+  // the canvas shifts its own pixels and draws just the strip that came into
+  // view. Anything else (ink, zoom, selection, people's live strokes, the
+  // eraser ring, the theme, the window) sets `dirty` and the page is drawn
+  // in full.
+  let dirty = true, last = null;
+  function invalidate() { dirty = true; schedule(); }
+  function render() { dirty = true; draw(); }
+
+  function draw() {
+    const ox = offX(), oy = offY();
+    const quiet = !overlay && !others.size && !tags.size && !eraser;
+    const dx = last ? ox - last.ox : 0, dy = last ? oy - last.oy : 0;
+    if (!dirty && quiet && last && last.s === s && last.w === cv.width && last.h === cv.height &&
+        Math.abs(dx) < cv.width / 2 && Math.abs(dy) < cv.height / 2) {
+      if (dx || dy) shift(dx, dy);
+    } else {
+      full();
+    }
+    dirty = false;
+    last = { ox, oy, s, w: cv.width, h: cv.height };
+    drawLive();
+    for (const fn of renderHooks) fn();
+  }
+
+  // Move the page's pixels by (dx, dy) device px and draw what came into view.
+  function shift(dx, dy) {
+    const Wd = cv.width, Hd = cv.height;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(cv, dx, dy);
+    ctx.globalCompositeOperation = 'source-over';
+    const rects = [];
+    if (dy < 0) rects.push([0, Hd + dy, Wd, -dy]); else if (dy > 0) rects.push([0, 0, Wd, dy]);
+    if (dx < 0) rects.push([Wd + dx, 0, -dx, Hd]); else if (dx > 0) rects.push([0, 0, dx, Hd]);
+    ctx.save();
+    ctx.beginPath();
+    for (const r of rects) ctx.rect(r[0], r[1], r[2], r[3]);
+    ctx.clip();
+    ctx.fillStyle = pageColor;
+    ctx.fillRect(0, 0, Wd, Hd);
+    pageTransform(ctx);
+    const k = DPR * s, ox = offX(), oy = offY();
+    const boxes = rects.map(r => [(r[0] - ox) / k, (r[1] - oy) / k, (r[0] + r[2] - ox) / k, (r[1] + r[3] - oy) / k]);
+    for (const st of list) {
+      const b = st.b;
+      for (const q of boxes) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) { drawStroke(ctx, st); break; }
+    }
+    ctx.restore();
+  }
+
+  function full() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = pageColor;
     ctx.fillRect(0, 0, cv.width, cv.height);
@@ -332,20 +388,27 @@
       if (left <= 0) { tags.delete(id); continue; }
       drawTag(t.name, t.x, t.y, Math.min(1, left / 400));
     }
-    if (tags.size) schedule();
+    if (tags.size) invalidate();
+  }
 
-    // The live stroke, solid on its own layer.
-    lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.clearRect(0, 0, lv.width, lv.height);
+  // The live stroke, solid on its own layer (cleared only when it has ink:
+  // clearing a whole screen every frame isn't free).
+  let liveInk = false;
+  function drawLive() {
+    if (liveInk) {
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.clearRect(0, 0, lv.width, lv.height);
+      liveInk = false;
+    }
     if (live && live.p.length) {
       pageTransform(lctx);
       const n = live.p.length / 3;
       // Everything settled so far: every piece but the tail (a lone point is a dot).
       livePieces(lctx, live, 0, n === 1 ? 1 : n - 1, show(live.c).slice(0, 7));
       live.drawn = n === 1 ? 0 : n - 1;
+      liveInk = true;
     }
     paintTip();
-    for (const fn of renderHooks) fn();
   }
   // Hooks run at the start of each frame, before it is drawn: touch panning
   // and pinching settle once per frame, after every finger has moved.
@@ -356,7 +419,7 @@
     raf = requestAnimationFrame(() => {
       for (const fn of frameHooks) fn();   // may move the view; raf is still set, so no second frame
       raf = 0;
-      render();
+      draw();
     });
   }
 
@@ -368,6 +431,7 @@
     pageTransform(lctx);
     livePieces(lctx, live, from, n - 1, show(live.c).slice(0, 7));
     live.drawn = n - 1;
+    liveInk = true;
   }
 
   // The tip of the live stroke: its newest piece, which paintLive leaves for
@@ -409,7 +473,7 @@
 
   // ---------- selection overlay ----------
   // { ids: Set, dx, dy, loop: [x, y, ...] closed, lasso: [x, y, ...] open, line: y }
-  function setOverlay(o) { overlay = o; schedule(); }
+  function setOverlay(o) { overlay = o; invalidate(); }
   function drawOverlay(o) {
     ctx.save();
     ctx.lineWidth = 1.4 / s;
@@ -484,7 +548,7 @@
     hold,
     onFrame: fn => frameHooks.push(fn),
     setList, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
-    setEraser(e) { eraser = e; schedule(); },
+    setEraser(e) { eraser = e; invalidate(); },
     onRender: fn => renderHooks.push(fn),
     renderRegion, inkBottom, thumbnail,
     isDark: () => dark,
