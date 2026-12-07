@@ -54,7 +54,11 @@
   let trackDue = false;               // fingers moved since the last frame
   const down_ = new Set();            // every touch on the screen, palms and ignored ones too
   let hist = [];                      // the drawing pointer's recent positions, for prediction
-  const PREDICT_MS = 14, PREDICT_MAX = 28; // how far ahead the tip is drawn when the browser can't predict
+  // How far ahead the tip is drawn when the browser can't predict (ms, CSS px).
+  // The Pencil's 240 points a second give a steady speed, so it can look
+  // further ahead than a finger.
+  const PREDICT = { pen: [24, 40], touch: [14, 28], mouse: [14, 28] };
+  const SAMPLE_MS = 4;                    // one Pencil sample; points sharing a timestamp are spaced by this
 
   function init(scroller) {
     sc = scroller;
@@ -198,9 +202,12 @@
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ev of evs.length ? evs : [e]) {
       P().move(pagePoint(ev));
-      hist.push({ x: ev.clientX, y: ev.clientY, t: ev.timeStamp });
+      const t = Math.max(ev.timeStamp, hist[hist.length - 1].t + SAMPLE_MS);
+      hist.push({ x: ev.clientX, y: ev.clientY, t });
     }
-    while (hist.length > 2 && hist[hist.length - 1].t - hist[0].t > 40) hist.shift();
+    // Speed from the last 24 ms: enough Pencil samples to be steady, recent
+    // enough to follow a turn.
+    while (hist.length > 2 && hist[hist.length - 1].t - hist[0].t > 24) hist.shift();
     // The tip: the pen's latest position (even when too close to keep), then
     // where it is going: the browser's prediction, or a short straight one
     // from the last few milliseconds' speed. It is redrawn on every move, so
@@ -211,10 +218,11 @@
       for (const ev of pred) { const r = C.toPage(ev.clientX, ev.clientY); tip.push(r.x, r.y); }
     } else {
       const a = hist[0], b = hist[hist.length - 1], dt = b.t - a.t;
+      const [ahead, most] = PREDICT[e.pointerType] || PREDICT.touch;
       if (dt >= 6) {
-        let dx = (b.x - a.x) / dt * PREDICT_MS, dy = (b.y - a.y) / dt * PREDICT_MS;
+        let dx = (b.x - a.x) / dt * ahead, dy = (b.y - a.y) / dt * ahead;
         const L = Math.hypot(dx, dy);
-        if (L > PREDICT_MAX) { dx *= PREDICT_MAX / L; dy *= PREDICT_MAX / L; }
+        if (L > most) { dx *= most / L; dy *= most / L; }
         if (L > 1) { const r = C.toPage(e.clientX + dx, e.clientY + dy); tip.push(r.x, r.y); }
       }
     }

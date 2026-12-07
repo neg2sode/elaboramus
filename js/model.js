@@ -71,18 +71,21 @@
   // kept: its position is the mean of the raw points from the last `windowMs`
   // (one point for a finger, so fingers are unchanged), and its pressure is
   // smoothed over time with time constant `tauMs`, however often it comes.
-  // Points are {x, y, pr, t} with t in ms.
-  function smoother(windowMs, tauMs) {
+  // Points are {x, y, pr, t} with t in ms. Safari can hand over several
+  // Pencil points with one timestamp; read literally, no time passed between
+  // them, the pressure only moved once per batch and the width stepped at
+  // every batch (a kink every frame). So each point is taken to come at least
+  // `minDtMs` (one Pencil sample) after the one before.
+  function smoother(windowMs, tauMs, minDtMs) {
     const buf = [];
-    let pr = null, lastT = 0;
-    return function push(q) {
+    const minDt = minDtMs === undefined ? 4 : minDtMs;
+    let pr = null, lastT = -Infinity;
+    return function push(q0) {
+      const q = { x: q0.x, y: q0.y, pr: q0.pr, t: Math.max(q0.t, lastT + minDt) };
       buf.push(q);
       while (buf.length > 1 && q.t - buf[0].t > windowMs) buf.shift();
       if (pr === null) pr = q.pr;
-      else {
-        const dt = Math.max(0, q.t - lastT);
-        pr += (q.pr - pr) * (1 - Math.exp(-dt / tauMs));
-      }
+      else pr += (q.pr - pr) * (1 - Math.exp(-(q.t - lastT) / tauMs));
       lastT = q.t;
       let x = 0, y = 0;
       for (const b of buf) { x += b.x; y += b.y; }

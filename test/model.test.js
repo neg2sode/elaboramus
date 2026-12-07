@@ -461,3 +461,21 @@ test('smoother: averages a fast pen over the window, leaves a slow finger alone,
   for (let t = 5; t <= 25; t += 5) d = q({ x: 0, y: 0, pr: 0.8, t });
   assert.ok(Math.abs(d.pr - c.pr) < 1e-9);
 });
+
+test('smoother: points sharing a timestamp are spaced one sample apart', () => {
+  // Two batches of three points, each batch with one timestamp (as Safari can send).
+  const batched = M.smoother(10, 25);
+  const literal = M.smoother(10, 25, 0);     // timestamps read as given
+  const spaced = M.smoother(10, 25);
+  const prs = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
+  let a, l, b;
+  prs.forEach((pr, i) => {
+    a = batched({ x: i, y: 0, pr, t: i < 3 ? 0 : 8 });
+    l = literal({ x: i, y: 0, pr, t: i < 3 ? 0 : 8 });
+    b = spaced({ x: i, y: 0, pr, t: i * 4 });
+  });
+  // Pressure follows every point, as if they had come one sample apart, not
+  // one step per batch.
+  assert.ok(Math.abs(a.pr - b.pr) < 0.02, a.pr + ' vs ' + b.pr);
+  assert.ok(Math.abs(l.pr - b.pr) > Math.abs(a.pr - b.pr));
+});
