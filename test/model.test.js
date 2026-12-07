@@ -504,3 +504,14 @@ test('predict: straight lines stay straight, capped in length; still pen predict
   assert.deepEqual(M.predict([0, 4, 8, 12].map(t => ({ x: 5, y: 5, t })), 24, 40), []);
   assert.deepEqual(M.predict([{ x: 0, y: 0, t: 0 }, { x: 1, y: 0, t: 4 }], 24, 40), []);
 });
+
+test('limitPressure: width grows only as the pen travels, and narrows faster', () => {
+  // Standing still, pressing harder changes nothing.
+  assert.equal(M.limitPressure(0.4, 1, 0, 4), 0.4);
+  // Edge widens at most 0.1 of the distance: r = w(0.3 + 1.4 pr)/2.
+  const w = 4, L = 2, pr = M.limitPressure(0.4, 1, L, w);
+  assert.ok(Math.abs((M.widthAt({ w }, pr) - M.widthAt({ w }, 0.4)) / 2 - 0.1 * L) < 1e-9);
+  assert.ok(M.limitPressure(0.4, 0, L, w) < 0.4 - (pr - 0.4) * 2);
+  // Small changes over a long move pass through.
+  assert.equal(M.limitPressure(0.4, 0.45, 50, 4), 0.45);
+});

@@ -229,8 +229,9 @@
     const a = smooth({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
     lastRaw = { x: q.x, y: q.y, pr: a.pr };
     const p = cur.p, n = p.length;
-    if (Math.hypot(a.x - p[n - 3], a.y - p[n - 2]) < MIN_STEP / C.scale()) return;
-    lastPr = cur.pr ? a.pr : 0.5;
+    const L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
+    if (L < MIN_STEP / C.scale()) return;
+    lastPr = cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w) : 0.5;
     p.push(a.x, a.y, lastPr);
     C.paintLive();
     if (!sendT) sendT = setTimeout(sendPoints, 40);
@@ -255,7 +256,8 @@
       // The stroke ends exactly where the pen lifted (smoothing trails a little).
       const p = cur.p, n = p.length;
       if (lastRaw && n >= 3 && Math.hypot(lastRaw.x - p[n - 3], lastRaw.y - p[n - 2]) > 0.05) {
-        p.push(lastRaw.x, lastRaw.y, cur.pr ? lastRaw.pr : 0.5);
+        const L = Math.hypot(lastRaw.x - p[n - 3], lastRaw.y - p[n - 2]);
+        p.push(lastRaw.x, lastRaw.y, cur.pr ? M.limitPressure(p[n - 1], lastRaw.pr, L, cur.w) : 0.5);
       }
       lastRaw = null;
       clearTimeout(sendT); sendT = 0;

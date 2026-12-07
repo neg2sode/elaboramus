@@ -93,6 +93,21 @@
     };
   }
 
+  // ---------- pressure along the line ----------
+  // The Pencil's pressure often rises while it slows down: at a turn, a
+  // pause, or just before it lifts. The width followed it over almost no
+  // distance, so the ink swelled into a blot there (a leak mid-stroke, a fat
+  // tail at the end). Like a real nib, the width now changes only as the pen
+  // travels: its edge may widen by at most WIDEN of the distance moved, and
+  // narrow by at most NARROW (quicker, so lifting still tapers).
+  // `prev` is the last kept point's pressure, `L` the distance from it (page
+  // units), `w` the pen width.
+  const WIDEN = 0.1, NARROW = 0.25;
+  function limitPressure(prev, pr, L, w) {
+    const per = L / (0.7 * w);                       // pressure step that moves the edge by L
+    return Math.min(prev + WIDEN * per, Math.max(prev - NARROW * per, pr));
+  }
+
   // ---------- tip prediction ----------
   // Where the pen is going, when the browser can't say: points [x, y, …]
   // after the last of `hist` ([{x, y, t}], oldest first, spanning a few tens
@@ -684,7 +699,7 @@
     PAGE_W,
     exportPage, parseExport,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, smoother, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
+    clock, order, clean, roundPoints, widthAt, smoother, limitPressure, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
     sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,

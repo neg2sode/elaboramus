@@ -203,8 +203,30 @@
     e.preventDefault();
     drawMove(e);
   }
+  // Behind ?debug: how many samples a second the browser hands over while
+  // drawing, and how many per event (1 means no coalesced events).
+  const debug = new URLSearchParams(location.search).has('debug') ? { n: 0, ev: 0, t0: 0, el: null } : null;
+  function debugCount(e, k) {
+    const now = performance.now();
+    if (!debug.el) {
+      debug.el = document.createElement('div');
+      debug.el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9;font:12px ui-monospace,monospace;color:var(--sub);pointer-events:none';
+      document.body.appendChild(debug.el);
+    }
+    if (now - debug.t0 > 1000) {
+      if (debug.t0 && now - debug.t0 < 1200) {
+        const sec = (now - debug.t0) / 1000;
+        debug.el.textContent = e.pointerType + ': ' + Math.round(debug.n / sec) + ' samples/s, ' +
+          Math.round(debug.ev / sec) + ' events/s, coalesced ' + (e.getCoalescedEvents ? 'yes' : 'no');
+      }
+      debug.t0 = now; debug.n = 0; debug.ev = 0;
+    }
+    debug.n += k; debug.ev++;
+  }
+
   function drawMove(e) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    if (debug) debugCount(e, evs.length || 1);
     for (const ev of evs.length ? evs : [e]) {
       P().move(pagePoint(ev));
       const t = Math.max(ev.timeStamp, hist[hist.length - 1].t + SAMPLE_MS);
