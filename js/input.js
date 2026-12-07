@@ -221,11 +221,14 @@
       debug.el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9;font:12px ui-monospace,monospace;color:var(--sub);pointer-events:none';
       document.body.appendChild(debug.el);
       debug.cv = document.createElement('canvas');
-      debug.cv.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:9;pointer-events:none';
+      debug.cv.style.cssText = 'position:fixed;left:0;top:0;z-index:9;pointer-events:none';
       document.body.appendChild(debug.cv);
     }
     const cv = debug.cv, d = devicePixelRatio || 1;
-    if (cv.width !== Math.round(innerWidth * d)) { cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d); }
+    if (cv.width !== Math.round(innerWidth * d) || cv.height !== Math.round(innerHeight * d)) {
+      cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d);
+      cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+    }
     const g = cv.getContext('2d');
     if (debug.stroke !== drawAt) { debug.stroke = drawAt; g.clearRect(0, 0, cv.width, cv.height); debug.prev = null; }
     const list = evs.length ? evs : [e];
