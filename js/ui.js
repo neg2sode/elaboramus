@@ -87,6 +87,7 @@
       if ($('menu-rename').hidden) $('menu-name').textContent = rec.name;
       $('menu-sub').textContent = peerCount ? 'Drawing together · ' + (peerCount + 1) + ' of 4' : edited(rec.edited);
       document.title = rec.name + ' · Elaboramus';
+      $('c').setAttribute('aria-label', 'Drawing, ' + rec.name);
     }
     renderPeople();
   }
@@ -353,6 +354,40 @@
     toast('Tap with two fingers to undo');
   }
 
+  // Shown once, the first time someone comes back to Home from a page with ink,
+  // in Safari on iPad or iPhone when Elaboramus isn't on the Home Screen yet.
+  // Safari may clear a website's storage after weeks without a visit; a Home
+  // Screen app keeps its pages, and opens without a network.
+  let installHinted = false;
+  function maybeInstallHint() {
+    if (installHinted || navigator.standalone !== false) return;
+    installHinted = true;
+    S.kvSet('installHinted', true);
+    toast('To keep your pages safe and open them offline, add Elaboramus to your Home Screen from the Share menu.', 9000);
+  }
+
+  // ---------- keyboard ----------
+  // Arrow keys move between the buttons of a radio group or menu, and a panel
+  // opened from the keyboard takes focus (and gives it back on Escape).
+  const fromKeyboard = e => e && e.detail === 0;
+  function focusFirst(box) {
+    const el = box.querySelector('[aria-checked="true"], .slot.sel input, button:not([disabled]), input');
+    if (el) el.focus();
+  }
+  function arrowKeys(e) {
+    const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: -Infinity, End: Infinity };
+    const step = keys[e.key];
+    if (!step || e.target.matches('input[type=range], input[type=text]')) return;
+    const group = e.target.closest('[role=radiogroup], [role=menu]');
+    if (!group) return;
+    const items = [...group.querySelectorAll('button:not([disabled]), input[type=color]')].filter(el => el.offsetParent !== null);
+    const i = items.indexOf(e.target);
+    if (i < 0) return;
+    e.preventDefault();
+    const j = step === -Infinity ? 0 : step === Infinity ? items.length - 1 : (i + step + items.length) % items.length;
+    items[j].focus();
+  }
+
   // ---------- system undo (three-finger swipe), behind ?sysundo ----------
   // A hidden field, kept focused, gets one invisible edit per drawing action so
   // the system undo stack has entries; its undo and redo run Elaboramus's own.
@@ -393,11 +428,11 @@
 
   // ---------- toast ----------
   let toastT = 0;
-  function toast(text) {
+  function toast(text, ms) {
     const t = $('toast');
     t.textContent = text; t.hidden = false;
     clearTimeout(toastT);
-    toastT = setTimeout(() => { t.hidden = true; }, 4000);
+    toastT = setTimeout(() => { t.hidden = true; }, ms || 4000);
   }
 
   // ---------- Home ----------
@@ -505,6 +540,7 @@
     closeTapMenu();
     X.end();
     if (cur) { if (Elab.pair.busy()) Elab.pair.cancel(); await P.close(); peersChanged([]); }
+    const left = !!cur && cur.clock > 0;   // close() saved the clock: anything drawn there?
     if (want) {
       const rec = await S.getPage(want);
       if (rec) {
@@ -518,6 +554,7 @@
     document.body.classList.add('at-home');
     document.title = 'Elaboramus';
     await renderHome();
+    if (left) maybeInstallHint();
   }
 
   function showPage() {
@@ -587,13 +624,17 @@
   // ---------- wiring ----------
   function wire() {
     const tap = (el, fn) => el.addEventListener('click', fn);
-    tap($('pen'), () => {
-      if (tool === 'pen') { panelOpen() ? closePanel() : openPanel(); }
-      else setTool('pen');
+    tap($('pen'), e => {
+      if (tool === 'pen') {
+        if (panelOpen()) closePanel();
+        else { openPanel(); if (fromKeyboard(e)) focusFirst($('panel')); }
+      } else setTool('pen');
     });
-    tap($('eraser'), () => {
-      if (tool === 'eraser') { eraserOpen() ? closeEraser() : openEraser(); }
-      else setTool('eraser');
+    tap($('eraser'), e => {
+      if (tool === 'eraser') {
+        if (eraserOpen()) closeEraser();
+        else { openEraser(); if (fromKeyboard(e)) focusFirst($('eraser-panel')); }
+      } else setTool('eraser');
     });
     for (const b of document.querySelectorAll('#erase-mode button')) tap(b, () => { eraseMode = b.dataset.m; saveEraser(); renderEraser(); });
     $('fine-range').addEventListener('input', e => {
@@ -610,7 +651,10 @@
     tap($('prompt-no'), () => { $('prompt').hidden = true; });
 
     // Page menu
-    tap($('menu-btn'), () => (menuOpen() ? closeMenu() : openMenu()));
+    tap($('menu-btn'), e => {
+      if (menuOpen()) closeMenu();
+      else { openMenu(); if (fromKeyboard(e)) $('menu').querySelector('a, button:not([disabled])').focus(); }
+    });
     tap($('m-rename'), startRename);
     tap($('m-select'), () => { closeMenu(); armLasso(); });
     tap($('m-together'), () => { closeMenu(); Elab.pair.startOffer(); });
@@ -660,11 +704,14 @@
       if (colsOpen && !$('sel-colours').contains(t)) { colsOpen = false; placeSelMenu(); }
       if (closed && $('scroller').contains(t)) { e.preventDefault(); e.stopPropagation(); }
     }, true);
+    addEventListener('keydown', arrowKeys);
     addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
-      if (menuOpen()) closeMenu();
-      if (panelOpen()) closePanel();
-      if (eraserOpen()) closeEraser();
+      const a = document.activeElement;
+      const back = (box, btn) => { if (box.contains(a)) btn.focus(); };
+      if (menuOpen()) { back($('menu'), $('menu-btn')); closeMenu(); }
+      if (panelOpen()) { back($('panel-wrap'), $('pen')); closePanel(); }
+      if (eraserOpen()) { back($('eraser-panel'), $('eraser')); closeEraser(); }
       if (tapOpen()) closeTapMenu();
     });
 
@@ -730,6 +777,8 @@
     inputMode = (await S.kvGet('input')) === 'pencil' ? 'pencil' : 'finger';
     pencilPrompted = !!(await S.kvGet('pencilPrompted'));
     undoHinted = !!(await S.kvGet('undoHinted'));
+    installHinted = !!(await S.kvGet('installHinted'));
+    X.loadClip(await S.kvGet('clip'));
     const nm = await S.kvGet('name');
     myName = typeof nm === 'string' ? nm : '';
     if (myName !== P.deviceName()) P.setMyName(myName);
@@ -744,7 +793,7 @@
   }
 
   async function boot() {
-    C.init($('c'), $('live'), $('scroller'), $('space'));
+    C.init($('c'), $('live'), $('tip'), $('scroller'), $('space'));
     I.init($('scroller'));
     wire();
     refresh();
@@ -757,6 +806,14 @@
     setupSysUndo();
     P.onAction(maybeUndoHint);
     route();
+    offline();
+  }
+
+  // The service worker (sw.js) keeps a copy of the app so it opens and draws
+  // with no network. Only over HTTPS (or localhost), never from a file.
+  function offline() {
+    if (!('serviceWorker' in navigator) || !window.isSecureContext || location.protocol === 'file:') return;
+    navigator.serviceWorker.register('sw.js').catch(e => console.warn('Elaboramus: offline copy unavailable', e));
   }
 
   window.Elab.ui = {

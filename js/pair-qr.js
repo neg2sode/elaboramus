@@ -270,6 +270,7 @@
   }
   function showCard(role, name) {
     $('pair').hidden = false;
+    $('pair-close').focus({ preventScroll: true });
     $('pair-raw').textContent = '';
     $('pair-raw').hidden = true;
     $('pair-code').hidden = true;
@@ -284,7 +285,7 @@
     $('pair-copy').disabled = true;
     if (role === 'offer') {
       $('pair-title').textContent = 'Draw together';
-      $('pair-sub').textContent = 'Scan this code with the other iPad, or send it the link.';
+      $('pair-sub').textContent = 'Scan this code with the other device, or send it the link.';
       steps([['now', 'They scan this code'], ['later', 'You scan the code on their screen']]);
       $('pair-scan').hidden = false;
     } else if (role === 'join') {
@@ -292,11 +293,11 @@
       $('pair-sub').textContent = '';
       $('pair-qr').hidden = true;
       $('pair-copy').hidden = true;
-      steps([['now', 'Finding the other iPad']]);
+      steps([['now', 'Finding the other device']]);
       $('pair-scan').hidden = true;
     } else {
       $('pair-title').textContent = 'Almost there';
-      $('pair-sub').textContent = 'Let the first iPad scan this code, or send it the link.';
+      $('pair-sub').textContent = 'Let the first device scan this code, or send it the link.';
       steps([['done', 'You scanned their code'], ['now', 'They scan the code on your screen']]);
       $('pair-scan').hidden = true;
     }
@@ -320,7 +321,7 @@
     $('pair-qr').innerHTML = qrSvg(linkFor(code));
     $('pair-code').textContent = code.slice(0, 3) + ' ' + code.slice(3);
     $('pair-code').hidden = false;
-    $('pair-sub').textContent = 'Scan this with the other iPad, or type the code there under Join.';
+    $('pair-sub').textContent = 'Scan this with the other device, or type the code there under Join.';
     steps([['now', 'They scan or type this code'], ['later', 'You’re drawing together']]);
     $('pair-scan').hidden = true;
     $('pair-copy').disabled = false;
@@ -481,7 +482,7 @@
   // Step 3, back on the first device: its answer arrives.
   async function finishOffer(a) {
     if (!pending || pending.role !== 'offer' || pending.page !== a.p) {
-      ui().toast('Tap Draw together on this iPad first, then scan their code.');
+      ui().toast('Tap Draw together on this device first, then scan their code.');
       return;
     }
     const g = gen, p = pending;

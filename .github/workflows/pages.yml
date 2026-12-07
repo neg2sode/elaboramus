@@ -29,8 +29,10 @@ jobs:
       - name: Build _site with versioned script and stylesheet links
         run: |
           mkdir _site
-          cp -R css js _site/
+          cp -R css js icons manifest.webmanifest _site/
           if [ -d vendor ]; then cp -R vendor _site/; fi
+          sed "s#^const VERSION = 'dev';#const VERSION = '${GITHUB_SHA}';#" sw.js > _site/sw.js
+          grep -c "const VERSION = '${GITHUB_SHA}';" _site/sw.js
           touch _site/.nojekyll
           sed -E "s#(src|href)=\"((css|js|vendor)/[^\"?]+)\"#\1=\"\2?v=${GITHUB_SHA}\"#g" index.html > _site/index.html
           grep -c "?v=${GITHUB_SHA}" _site/index.html

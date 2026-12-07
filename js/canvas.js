@@ -15,7 +15,12 @@
   const ZOOM_MIN = 1, ZOOM_MAX = 6;
   const LIVE_TTL = 4000;           // a live stroke with no news for this long is dropped
 
-  let cv, ctx, lv, lctx, sc, space;
+  let cv, ctx, lv, lctx, tv, tctx, lwrap, sc, space;
+  // The view's scroll offset in CSS px, kept exactly: the scroller's own
+  // scrollTop/scrollLeft are rounded, and reading them back mid-pinch made the
+  // page wobble under the fingers. Native scrolling (wheel, scroll bars) is
+  // adopted when it moves the scroller by a pixel or more.
+  let vx = 0, vy = 0;
   let W = 0, H = 0, DPR = 1;
   let zoom = 1, s = 1, cw = M.PAGE_W;   // s: CSS px per page unit; cw: page width in CSS px
   let list = [], live = null, bottom = 0;
@@ -28,15 +33,25 @@
   const TAG_FADE = 1000;
   const shown = new Map();
 
-  function init(canvas, liveCanvas, scroller, spacer) {
+  // liveCanvas: the stroke being drawn, settled pieces only; tipCanvas: its
+  // newest piece and the predicted points ahead of the pen, redrawn on every
+  // move. Both sit in one wrapper whose CSS opacity is the pen's, so where they
+  // meet a translucent stroke doesn't darken.
+  function init(canvas, liveCanvas, tipCanvas, scroller, spacer) {
     cv = canvas; ctx = cv.getContext('2d');
-    lv = liveCanvas; lctx = lv.getContext('2d');
+    // desynchronized: low-latency drawing where the browser offers it.
+    lv = liveCanvas; lctx = lv.getContext('2d', { desynchronized: true }) || lv.getContext('2d');
+    tv = tipCanvas; tctx = tv.getContext('2d', { desynchronized: true }) || tv.getContext('2d');
+    lwrap = lv.parentElement;
     sc = scroller; space = spacer;
     readTheme();
     resize();
     addEventListener('resize', resize);
     sc.addEventListener('scroll', () => {
-      if (sc.scrollTop + H * 2 > space.offsetHeight) grow();
+      if (Math.abs(sc.scrollTop - Math.round(vy)) >= 1 || Math.abs(sc.scrollLeft - Math.round(vx)) >= 1) {
+        vy = sc.scrollTop; vx = wide() ? sc.scrollLeft : 0;
+      }
+      if (vy + H * 2 > space.offsetHeight) grow();
       schedule();
     }, { passive: true });
   }
@@ -63,7 +78,7 @@
   // ---------- view ----------
   const clampZoom = z => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z || 1));
   const wide = () => cw > W + 0.5;
-  const left = () => (wide() ? -sc.scrollLeft : (W - cw) / 2);
+  const left = () => (wide() ? -vx : (W - cw) / 2);
 
   function layout() {
     s = (Math.min(W, MAX_CSS_W) / M.PAGE_W) * zoom;
@@ -75,7 +90,7 @@
 
   // The page grows downward without limit: keep room below the ink and the view.
   function grow(minTop) {
-    const top = Math.max(sc.scrollTop, minTop || 0);
+    const top = Math.max(vy, minTop || 0);
     const need = Math.max(bottom * s + H * 1.5, top + H * 3, H * 3);
     if (Math.abs(parseFloat(space.style.height || 0) - need) > 1) space.style.height = need + 'px';
   }
@@ -84,22 +99,24 @@
     const v = getView();
     DPR = window.devicePixelRatio || 1;
     W = innerWidth; H = innerHeight;
-    for (const c of [cv, lv]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
-    for (const c of [cv, lv]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
+    for (const c of [cv, lv, tv]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    for (const c of [cv, lv, tv]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
     layout();
     place(v.x * s, v.y * s);
     render();
   }
 
   function place(x, y) {
-    grow(y);
-    sc.scrollTop = y;
-    sc.scrollLeft = wide() ? x : 0;
+    vy = Math.max(0, y);
+    vx = wide() ? Math.min(Math.max(0, x), cw - W) : 0;
+    grow(vy);
+    sc.scrollTop = vy;
+    sc.scrollLeft = vx;
   }
 
   // Page-unit view, saved with the page: top-left corner and zoom.
   function getView() {
-    return { x: wide() ? sc.scrollLeft / s : 0, y: sc.scrollTop / s, zoom };
+    return { x: wide() ? vx / s : 0, y: vy / s, zoom };
   }
   function setView(v) {
     v = v || {};
@@ -118,8 +135,10 @@
     schedule();
   }
 
-  const toPage = (cx, cy) => ({ x: (cx - left()) / s, y: (cy + sc.scrollTop) / s });
-  const toScreen = (x, y) => ({ x: x * s + left(), y: y * s - sc.scrollTop });
+  const toPage = (cx, cy) => ({ x: (cx - left()) / s, y: (cy + vy) / s });
+  const toScreen = (x, y) => ({ x: x * s + left(), y: y * s - vy });
+  // Scroll to CSS px offsets (momentum scrolling).
+  function scrollTo(x, y) { place(x, y); schedule(); }
 
   // ---------- strokes ----------
   function setList(l) {
@@ -134,7 +153,8 @@
   // so it never blinks out for a frame.
   function setLive(st) {
     live = st;
-    if (st) lv.style.opacity = String(alphaOf(show(st.c)));
+    if (st) lwrap.style.opacity = String(alphaOf(show(st.c)));
+    tip = null;
     schedule();
   }
 
@@ -254,7 +274,7 @@
     }
   }
 
-  const pageTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, DPR * left(), -DPR * sc.scrollTop);
+  const pageTransform = g => g.setTransform(DPR * s, 0, 0, DPR * s, DPR * left(), -DPR * vy);
 
   function render() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -262,7 +282,7 @@
     ctx.fillRect(0, 0, cv.width, cv.height);
     pageTransform(ctx);
     const x0 = -left() / s, x1 = (W - left()) / s;
-    const y0 = sc.scrollTop / s, y1 = (sc.scrollTop + H) / s;
+    const y0 = vy / s, y1 = (vy + H) / s;
     const visible = (b, dx, dy) => b[1] + dy < y1 && b[3] + dy > y0 && b[0] + dx < x1 && b[2] + dx > x0;
     const ov = overlay, lifted = ov && ov.ids && (ov.dx || ov.dy) ? ov.ids : null;
     for (const st of list) {
@@ -309,12 +329,20 @@
       livePieces(lctx, live, 0, n === 1 ? 1 : n - 1, show(live.c).slice(0, 7));
       live.drawn = n === 1 ? 0 : n - 1;
     }
+    paintTip();
     for (const fn of renderHooks) fn();
   }
+  // Hooks run at the start of each frame, before it is drawn: touch panning
+  // and pinching settle once per frame, after every finger has moved.
+  const frameHooks = [];
   let raf = 0;
   function schedule() {
     if (raf) return;
-    raf = requestAnimationFrame(() => { raf = 0; render(); });
+    raf = requestAnimationFrame(() => {
+      for (const fn of frameHooks) fn();   // may move the view; raf is still set, so no second frame
+      raf = 0;
+      render();
+    });
   }
 
   // Paint only the newly settled pieces of the live stroke.
@@ -325,6 +353,33 @@
     pageTransform(lctx);
     livePieces(lctx, live, from, n - 1, show(live.c).slice(0, 7));
     live.drawn = n - 1;
+  }
+
+  // The tip of the live stroke: its newest piece, which paintLive leaves for
+  // the next point, drawn now through the pen's latest position and the
+  // points the browser predicts ahead of it ([x, y, …] in page units, at the
+  // last pressure). Cleared and redrawn on every move, never saved.
+  let tip = null;
+  function setTip(pts) { tip = pts; paintTip(); }
+  function paintTip() {
+    tctx.setTransform(1, 0, 0, 1, 0, 0);
+    tctx.clearRect(0, 0, tv.width, tv.height);
+    if (!live || !live.p.length) return;
+    const p = live.p, d = live.drawn || 0;
+    const from = Math.max(0, d - 1);
+    const ext = { c: live.c, w: live.w, p: p.slice(from * 3) };
+    if (tip) {
+      const pr = p[p.length - 1];
+      for (let i = 0; i + 1 < tip.length; i += 2) {
+        const L = ext.p.length;
+        if (Math.hypot(tip[i] - ext.p[L - 3], tip[i + 1] - ext.p[L - 2]) > 0.05) ext.p.push(tip[i], tip[i + 1], pr);
+      }
+    }
+    const m = ext.p.length / 3;
+    const k0 = d - from;
+    if (m < 2 || k0 >= m) return;
+    pageTransform(tctx);
+    livePieces(tctx, ext, k0, m, show(live.c).slice(0, 7));
   }
 
   // ---------- selection overlay ----------
@@ -399,8 +454,10 @@
 
   window.Elab.canvas = {
     init, readTheme, show, render, schedule,
-    getView, setView, zoomTo, toPage, toScreen,
-    setList, setLive, paintLive, setOther, clearOthers, setOverlay,
+    getView, setView, zoomTo, scrollTo, toPage, toScreen,
+    scroll: () => ({ x: vx, y: vy }),
+    onFrame: fn => frameHooks.push(fn),
+    setList, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
     setEraser(e) { eraser = e; schedule(); },
     onRender: fn => renderHooks.push(fn),
     renderRegion, inkBottom, thumbnail,

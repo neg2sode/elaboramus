@@ -40,6 +40,8 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `js/relay.js` | The swappable relay client (ntfy.sh): `open`, `publish`, `post`, `close`; short codes (PBKDF2), page secrets (HKDF), AES-GCM via Web Crypto |
 | `js/mesh.js` | Meeting on a shared page's relay channel: everyone linked to everyone, the 4-device limit, reconnecting with backoff, one tab per device, Screen Wake Lock. The decisions run in Node for tests |
 | `js/pair-qr.js` | QR fallback: code format (Node-tested), the pairing card, the camera (BarcodeDetector, else jsQR loaded on demand), `#<digits>` links |
+| `sw.js` | Service worker: keeps a copy of the app so it opens and draws offline. The deploy stamps its `VERSION` with the commit sha |
+| `manifest.webmanifest`, `icons/` | Home Screen name and icons; `tools/icons.js` draws the icons (`node tools/icons.js`) |
 | `vendor/` | QR encoder, QR decoder, relay client library if used; each with its licence |
 | `test/*.test.js` | Node tests with `node:test` and `node:assert/strict` |
 | `docs/`, `design/` | These docs and the design boards |
@@ -65,6 +67,7 @@ Build alone-on-one-device first, then sync without a network, then real connecti
    - Built Dec 4, 2026: the invite is the 6-digit code on the Draw together card (owner's choice) rather than a QR code inside the menu; `mesh.js` does the rest. Waiting on the on-device checks below.
    - Done when: four devices join with one scan each, and an iPad that sleeps and wakes rejoins without anyone tapping.
 8. **Finish.** iPhone layout (panels as bottom sheets), desktop check, accessibility pass, `navigator.storage.persist()`, the Add to Home Screen hint, offline behaviour.
+   - Built Dec 7, 2026, except the iPhone layout (postponed by the owner): offline copy (`sw.js`, manifest, icons), the one-time Add to Home Screen hint, keyboard focus and arrow keys in menus and pickers, reduced motion. `navigator.storage.persist()` was already in `store.js`.
    - Done when: the on-device checklist below passes on iPad, iPhone and one desktop browser.
 
 ## Tests and on-device checks
@@ -79,6 +82,7 @@ Run `node --test test/` before every commit. The tests cover `js/model.js` and t
 - colour flipping: black flips in dark mode, mid colours stay, opacity is kept
 - QR code format round-trip (numeric codes), QR size, and rejection of other text
 - relay messages: encrypt with one secret, fail to decrypt with another
+- the offline copy lists every file `index.html` loads, and the manifest's icons exist
 - the mesh over a fake relay: 2 and 4 devices link to everyone, a fifth hears the page is full, dropped and one-sided links come back, `bye` stops retries, retries stop after the last step
 
 Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and 8 done, check:
@@ -91,6 +95,9 @@ Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and
 - [ ] Lock an iPad for a minute and wake it: it rejoins and catches up
 - [ ] Airplane mode on one device: it keeps drawing; it merges after reconnecting
 - [ ] A guest Wi-Fi that blocks devices shows the "Couldn't connect" message
+- [ ] Added to the Home Screen, with Airplane mode on: the app opens, pages show, drawing works
+- [ ] After a new deploy, the second visit shows the new version
+- [ ] Desktop: every toolbar button, panel and menu works with Tab, arrow keys, Enter and Escape
 
 ## Deploy
 
@@ -98,7 +105,7 @@ GitHub Pages serves the site over HTTPS, which the camera, Web Crypto, wake lock
 
 1. `.github/workflows/pages.yml` runs on every push to `main` (and by hand).
 2. It checks out the repo, sets up Node 22 with `actions/setup-node@v4`, and runs `node --test test/`.
-3. It copies `index.html`, `css/`, `js/`, `vendor/` and a `.nojekyll` file into `_site`, adding a `?v=<commit sha>` version to every script and stylesheet link so iPads don't keep stale copies.
+3. It copies `index.html`, `css/`, `js/`, `vendor/`, `icons/`, `manifest.webmanifest` and a `.nojekyll` file into `_site`, adding a `?v=<commit sha>` version to every script and stylesheet link so iPads don't keep stale copies, and copies `sw.js` with its `VERSION` set to the commit sha (a new sha means a new offline copy, and the old one is dropped).
 4. It publishes with `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3` and `actions/deploy-pages@v4`.
 
 Locally, any static server works (`npx serve` or `python3 -m http.server`). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
@@ -120,4 +127,4 @@ Ask the owner instead of guessing on:
 - [x] Which public relay to use: ntfy.sh (Dec 4, 2026)
 - [ ] How to scale a migrated Paper drawing
 - [ ] Whether a page can stop being shared (rotating its secret)
-- [ ] The iPhone layout, which has no design board yet
+- [ ] The iPhone layout, which has no design board yet (postponed, Dec 7, 2026)

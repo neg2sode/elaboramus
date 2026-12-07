@@ -78,7 +78,9 @@
     return true;
   }
 
-  const SAMPLE = 0.75;   // page units between samples on long pieces
+  // Page units between samples on long pieces, and the most samples a piece
+  // gets: fine enough that a fast, curving stroke stays round at 6× zoom.
+  const SAMPLE = 0.5, MAX_SAMPLES = 48;
 
   // Samples of piece k as [x, y, r, …], its start included.
   function samplePiece(s, k, out) {
@@ -95,14 +97,14 @@
       a = mid(k - 1); b = mid(k);
       const c = [X(k), Y(k), R(k)];
       const len = Math.hypot(c[0] - a[0], c[1] - a[1]) + Math.hypot(b[0] - c[0], b[1] - c[1]);
-      const m = Math.min(16, Math.max(1, Math.ceil(len / SAMPLE)));
+      const m = Math.min(MAX_SAMPLES, Math.max(1, Math.ceil(len / SAMPLE)));
       for (let j = 0; j <= m; j++) {
         const t = j / m, u = 1 - t, A = u * u, B = 2 * u * t, C = t * t;
         out.push(A * a[0] + B * c[0] + C * b[0], A * a[1] + B * c[1] + C * b[1], A * a[2] + B * c[2] + C * b[2]);
       }
       return out;
     }
-    const m = Math.min(16, Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / SAMPLE)));
+    const m = Math.min(MAX_SAMPLES, Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / SAMPLE)));
     for (let j = 0; j <= m; j++) {
       const t = j / m;
       out.push(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);

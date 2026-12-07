@@ -63,8 +63,8 @@ html, body {
 ::selection { background: var(--text); color: var(--page); }
 
 /* ---------- the page ---------- */
-#c, #live { position: fixed; left: 0; top: 0; display: block; }
-#live { pointer-events: none; }
+#c, #live, #tip { position: fixed; left: 0; top: 0; display: block; }
+#live-ink { pointer-events: none; }
 #scroller {
   position: fixed; inset: 0; overflow-y: auto; overflow-x: hidden;
   touch-action: none; overscroll-behavior: none; scrollbar-width: thin;
@@ -98,7 +98,7 @@ html, body {
   background: var(--sunken); color: var(--text); touch-action: pan-y; overscroll-behavior: contain;
 }
 body:not(.at-home) #home { display: none; }
-body.at-home #c, body.at-home #live, body.at-home #scroller, body.at-home #bar, body.at-home #menu, body.at-home #panel-wrap,
+body.at-home #c, body.at-home #live-ink, body.at-home #scroller, body.at-home #bar, body.at-home #menu, body.at-home #panel-wrap,
 body.at-home .pill-menu, body.at-home #tap-ring { display: none; }
 
 .home-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 32px; }
@@ -420,3 +420,12 @@ body.at-home #eraser-panel { display: none; }
 .scan-text p.big { font-size: 19px; font-weight: 600; color: var(--cam-text); }
 #scan-msg[hidden] { display: none; }
 .scan-bottom { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 36px); display: flex; justify-content: center; }
+
+/* ---------- accessibility ---------- */
+#pair-close:focus-visible, .pair-actions button:focus-visible, #scan button:focus-visible, #prompt .btn:focus-visible {
+  outline: 2px solid currentColor; outline-offset: 2px;
+}
+.pair-actions button.primary:focus-visible { outline-color: var(--text); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

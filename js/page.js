@@ -230,6 +230,10 @@
     if (!sendT) sendT = setTimeout(sendPoints, 40);
   }
 
+  // Where the pen is now and is predicted to be next ([x, y, …] in page
+  // units): drawn ahead of the live stroke, never kept.
+  function tip(pts) { if (cur) C.setTip(pts); }
+
   // New points of the live stroke, every 40 ms.
   function sendPoints() {
     sendT = 0;
@@ -471,7 +475,7 @@
   }
 
   window.Elab.page = {
-    open, close, down, move, up, cancel, undo, redo, edit, flush, saveThumb,
+    open, close, down, move, tip, up, cancel, undo, redo, edit, flush, saveThumb,
     onChange(fn) { changeFns.push(fn); },
     connect: transport => (session ? session.connect(transport) : null),
     setHub: on => session && session.setHub(on),

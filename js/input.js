@@ -12,8 +12,12 @@
    outside ends it. After Select or Add space, the next drag is a lasso or
    adds space (select.js).
 
-   Touches are ignored while the Pencil is down, and a finger stroke that a
-   Pencil interrupts is dropped (palm rejection). Also trackpad pinch,
+   Palm rejection: touches are ignored while the Pencil is down or hovering
+   and for PALM_MS after, and a finger stroke that a Pencil interrupts is
+   dropped. A resting palm doesn't move the page: panning starts after the
+   fingers travel PAN_SLOP, and zooming after their spread changes by
+   PINCH_SLOP (both pick up from there, without a jump). Panning and zooming
+   settle once per frame, after every finger has moved. Also trackpad pinch,
    Ctrl/⌘ + wheel and keyboard shortcuts.
 
    Pressure: the Pencil's own; on a Mac with a Force Touch trackpad, Safari's
@@ -28,6 +32,8 @@
 
   const TAP_MS = 300, TAP_MOVE = 10, LONG_MS = 500;
   const DROP_MS = 180, DROP_MOVE = 18;     // a finger stroke this young becomes a two-finger gesture
+  const PALM_MS = 500;                     // touches starting this soon after the Pencil are a palm
+  const PAN_SLOP = 10, PINCH_SLOP = 0.06;  // CSS px of travel; change in spread
 
   let sc;
   let drawId = null, drawType = '', drawAt = null;   // pointer drawing or erasing
@@ -41,6 +47,8 @@
   let claimId = null;                 // pointer handed to the selection (lasso, move, space)
   let force = 0;                      // Force Touch trackpad: last webkitForce, 0 when unknown
   let forceSeen = false;              // this Mac reports force
+  let penAt = -Infinity;              // last time the Pencil touched, moved or hovered
+  let trackDue = false;               // fingers moved since the last frame
 
   function init(scroller) {
     sc = scroller;
@@ -59,6 +67,7 @@
     sc.addEventListener('webkitmouseforcechanged', e => { force = e.webkitForce; forceSeen = true; });
     for (const t of ['webkitmouseforcewillbegin', 'webkitmouseforcedown']) sc.addEventListener(t, e => e.preventDefault());
     addEventListener('keydown', key);
+    C.onFrame(() => { if (trackDue) track(); });
   }
 
   const capture = e => { try { sc.setPointerCapture(e.pointerId); } catch (err) {} };
@@ -75,6 +84,7 @@
 
   // ---------- pointers ----------
   function down(e) {
+    if (e.pointerType === 'pen') penAt = performance.now();
     if (e.pointerType === 'touch') return touchDown(e);
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'mouse' && forceSeen) force = 1;   // pointerdown comes before mousedown
@@ -103,6 +113,7 @@
   function touchDown(e) {
     if (drawId !== null && drawType !== 'touch') return;       // a palm while the Pencil draws
     if (claimId !== null) return;                             // a selection gesture is under way
+    if (performance.now() - penAt < PALM_MS) return;          // a palm, just after the Pencil
     stopFling();
     if (!touches.size && drawId === null) {
       // In Finger mode a touch outside a selection ends it; in Apple Pencil
@@ -156,13 +167,15 @@
   }
 
   function move(e) {
+    if (e.pointerType === 'pen') penAt = performance.now();    // hovering counts: the hand is coming
     if (e.pointerId === claimId) { e.preventDefault(); X().move(pagePoint(e)); return; }
     const t = touches.get(e.pointerId);
     if (t) {
       t.x = e.clientX; t.y = e.clientY;
       if (tap && Math.hypot(t.x - t.x0, t.y - t.y0) > TAP_MOVE) { tap.moved = true; clearTimeout(longT); }
       if (e.pointerId === drawId) { drawMove(e); return; }
-      track();
+      trackDue = true;
+      C.schedule();
       return;
     }
     if (e.pointerId !== drawId) return;
@@ -172,9 +185,16 @@
   function drawMove(e) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ev of evs.length ? evs : [e]) P().move(pagePoint(ev));
+    // The tip: the pen's latest position (even when too close to keep), then
+    // where the browser predicts it is going.
+    const q = C.toPage(e.clientX, e.clientY), tip = [q.x, q.y];
+    const pred = e.getPredictedEvents ? e.getPredictedEvents() : [];
+    for (const ev of pred) { const r = C.toPage(ev.clientX, ev.clientY); tip.push(r.x, r.y); }
+    P().tip(tip);
   }
 
   function up(e) {
+    if (e.pointerType === 'pen') penAt = performance.now();
     if (e.pointerId === claimId) {
       claimId = null;
       if (e.type === 'pointercancel') X().cancel(); else X().up();
@@ -188,6 +208,7 @@
       return;
     }
     if (!touches.has(e.pointerId)) return;
+    if (trackDue) track();
     touches.delete(e.pointerId);
     if (touches.size) { regrab(); return; }
     clearTimeout(longT);
@@ -202,7 +223,8 @@
 
   // ---------- touch pan and pinch ----------
   // The page point under the fingers' centre stays under it; the spread of the
-  // first two fingers sets the zoom.
+  // first two fingers sets the zoom. Nothing moves until the fingers pass
+  // PAN_SLOP or PINCH_SLOP; the gesture then starts from where they are.
   function spread() {
     const pts = [...touches.values()];
     let x = 0, y = 0;
@@ -212,23 +234,40 @@
     return { x, y, d };
   }
   function regrab() {
+    if (trackDue) track();
     if (!touches.size) return;
     const c = spread();
     const a = C.toPage(c.x, c.y);
-    g = { ax: a.x, ay: a.y, z0: C.zoom(), d0: c.d, pinched: g ? g.pinched : false };
+    const was = g || {};
+    g = {
+      ax: a.x, ay: a.y, z0: C.zoom(), d0: c.d, cx: c.x, cy: c.y,
+      panning: !!was.panning, zooming: !!was.zooming && touches.size > 1, pinched: !!was.pinched,
+    };
     samples = [];
   }
   function track() {
+    trackDue = false;
     if (!g) return;
     const c = spread();
-    let z = g.z0;
-    if (touches.size > 1 && g.d0 > 20) {
-      z = g.z0 * (c.d / g.d0);
-      if (Math.abs(c.d / g.d0 - 1) > 0.03) g.pinched = true;
+    const two = touches.size > 1 && g.d0 > 20;
+    const pinch = two && !g.zooming && Math.abs(c.d / g.d0 - 1) > PINCH_SLOP;
+    // Start panning, or start zooming, from where the fingers are now, so the page doesn't jump.
+    const restart = () => {
+      const a = C.toPage(c.x, c.y);
+      g.ax = a.x; g.ay = a.y; g.z0 = C.zoom(); g.d0 = c.d;
+    };
+    if (!g.panning) {
+      if (!pinch && Math.hypot(c.x - g.cx, c.y - g.cy) <= PAN_SLOP) return;
+      restart();
+      g.panning = true;
+    } else if (pinch) {
+      restart();
     }
+    if (pinch) g.zooming = g.pinched = true;
+    const z = g.zooming && two ? g.z0 * (c.d / g.d0) : g.z0;
     C.zoomTo(z, g.ax, g.ay, c.x, c.y);
-    const now = performance.now();
-    samples.push({ t: now, x: sc.scrollLeft, y: sc.scrollTop });
+    const now = performance.now(), v = C.scroll();
+    samples.push({ t: now, x: v.x, y: v.y });
     while (samples.length > 2 && now - samples[0].t > 100) samples.shift();
   }
 
@@ -239,11 +278,12 @@
     if (dt <= 0 || performance.now() - b.t > 60) return;
     let vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;
     if (Math.hypot(vx, vy) < 0.1) return;
-    let x = sc.scrollLeft, y = sc.scrollTop, last = performance.now();
+    const v = C.scroll();
+    let x = v.x, y = v.y, last = performance.now();
     const step = now => {
       const d = Math.min(32, now - last); last = now;
       x += vx * d; y += vy * d;
-      sc.scrollLeft = x; sc.scrollTop = y;
+      C.scrollTo(x, y);
       const k = Math.pow(0.998, d);
       vx *= k; vy *= k;
       fling = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;

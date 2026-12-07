@@ -1,5 +1,6 @@
 /* Elaboramus selection: the lasso, moving a selection, Add space, the
-   per-device clipboard, and Copy, Duplicate, Colour, Delete, Paste and Select
+   per-device clipboard (kept with the device's settings, so it works across
+   pages, tabs and reloads), and Copy, Duplicate, Colour, Delete, Paste and Select
    all. Every change goes through Elab.page.edit, so each one undoes and redoes
    (see model.js applyPairs). */
 (function () {
@@ -14,7 +15,7 @@
   let spaceAt = null;             // Insert space from the tap menu: the line's y
   let sel = null;                 // { ids: Set, loop: [x, y, ...] }
   let drag = null;                // { kind: 'lasso' | 'move' | 'space', ... }
-  let clip = [];                  // copied strokes, in memory only
+  let clip = [];                  // copied strokes: [{c, w, p}]
 
   // ---------- overlay ----------
   function show() {
@@ -144,6 +145,14 @@
   function copy() {
     if (!sel) return;
     clip = P.byIds(sel.ids).map(s => ({ c: s.c, w: s.w, p: s.p.slice() }));
+    const S = Elab.store;
+    S.kvSet('clip', clip).then(() => S.announce({ type: 'kv' }));
+  }
+  // The device's clipboard, from storage (at start, and when another tab copies).
+  function loadClip(v) {
+    if (!Array.isArray(v)) return;
+    clip = v.filter(s => s && typeof s.c === 'string' && typeof s.w === 'number' && Array.isArray(s.p) && s.p.length >= 3 && s.p.length % 3 === 0)
+      .map(s => ({ c: M.toHex8(s.c), w: s.w, p: s.p }));
   }
 
   // New copies with new ids, moved by (dx, dy), become the selection.
@@ -203,7 +212,7 @@
 
   window.Elab.select = {
     down, move, up, cancel, longPress,
-    arm, end, selectAll, copy, duplicate, paste, recolor, remove,
+    arm, end, selectAll, copy, duplicate, paste, recolor, remove, loadClip,
     has: () => !!sel,
     busy: () => !!drag,
     armed: () => armed,
