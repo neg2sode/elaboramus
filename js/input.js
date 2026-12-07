@@ -12,11 +12,13 @@
    outside ends it. After Select or Add space, the next drag is a lasso or
    adds space (select.js).
 
-   Palm rejection: touches are ignored while the Pencil is down or hovering
-   and for PALM_MS after, and a finger stroke that a Pencil interrupts is
-   dropped. A resting palm doesn't move the page: panning starts after the
-   fingers travel PAN_SLOP, and zooming after their spread changes by
-   PINCH_SLOP (both pick up from there, without a jump). Panning and zooming
+   Palm rejection: a touch is ignored when it starts near the Pencil
+   (within PALM_NEAR) while the Pencil is down or hovering, or within PALM_MS
+   after; a finger of the other hand, further away, still scrolls at once. A
+   finger stroke that a Pencil interrupts is dropped. A resting palm doesn't
+   move the page: panning starts after the fingers travel PAN_SLOP (the page
+   then catches up with them), and zooming after their spread changes by
+   PINCH_SLOP (picking up from there, without a jump). Panning and zooming
    settle once per frame, after every finger has moved. Also trackpad pinch,
    Ctrl/⌘ + wheel and keyboard shortcuts.
 
@@ -32,7 +34,7 @@
 
   const TAP_MS = 300, TAP_MOVE = 10, LONG_MS = 500;
   const DROP_MS = 180, DROP_MOVE = 18;     // a finger stroke this young becomes a two-finger gesture
-  const PALM_MS = 500;                     // touches starting this soon after the Pencil are a palm
+  const PALM_MS = 500, PALM_NEAR = 350;    // touches starting this soon after the Pencil, this close (CSS px), are a palm
   const PAN_SLOP = 10, PINCH_SLOP = 0.06;  // CSS px of travel; change in spread
 
   let sc;
@@ -48,6 +50,7 @@
   let force = 0;                      // Force Touch trackpad: last webkitForce, 0 when unknown
   let forceSeen = false;              // this Mac reports force
   let penAt = -Infinity;              // last time the Pencil touched, moved or hovered
+  let penX = 0, penY = 0;             // and where
   let trackDue = false;               // fingers moved since the last frame
   const down_ = new Set();            // every touch on the screen, palms and ignored ones too
   let hist = [];                      // the drawing pointer's recent positions, for prediction
@@ -73,6 +76,7 @@
     C.onFrame(() => { if (trackDue) track(); });
   }
 
+  function penSeen(e) { penAt = performance.now(); penX = e.clientX; penY = e.clientY; }
   const capture = e => { try { sc.setPointerCapture(e.pointerId); } catch (err) {} };
   function pagePoint(e) {
     const q = C.toPage(e.clientX, e.clientY);
@@ -87,7 +91,7 @@
 
   // ---------- pointers ----------
   function down(e) {
-    if (e.pointerType === 'pen') penAt = performance.now();
+    if (e.pointerType === 'pen') penSeen(e);
     if (e.pointerType === 'touch') down_.add(e.pointerId);
     if (e.pointerType === 'touch') return touchDown(e);
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -119,7 +123,7 @@
   function touchDown(e) {
     if (drawId !== null && drawType !== 'touch') return;       // a palm while the Pencil draws
     if (claimId !== null) return;                             // a selection gesture is under way
-    if (performance.now() - penAt < PALM_MS) return;          // a palm, just after the Pencil
+    if (performance.now() - penAt < PALM_MS && Math.hypot(e.clientX - penX, e.clientY - penY) < PALM_NEAR) return;   // a palm by the Pencil
     stopFling();
     if (!touches.size && drawId === null) {
       // In Finger mode a touch outside a selection ends it; in Apple Pencil
@@ -174,7 +178,7 @@
   }
 
   function move(e) {
-    if (e.pointerType === 'pen') penAt = performance.now();    // hovering counts: the hand is coming
+    if (e.pointerType === 'pen') penSeen(e);    // hovering counts: the hand is coming
     if (e.pointerId === claimId) { e.preventDefault(); X().move(pagePoint(e)); return; }
     const t = touches.get(e.pointerId);
     if (t) {
@@ -217,7 +221,7 @@
   }
 
   function up(e) {
-    if (e.pointerType === 'pen') penAt = performance.now();
+    if (e.pointerType === 'pen') penSeen(e);
     if (e.pointerType === 'touch') down_.delete(e.pointerId);
     if (e.pointerId === claimId) {
       claimId = null;
@@ -283,7 +287,9 @@
     };
     if (!g.panning) {
       if (!pinch && Math.hypot(c.x - g.cx, c.y - g.cy) <= PAN_SLOP) return;
-      restart();
+      // A pan keeps its first anchor, so the page catches up with the
+      // fingers instead of trailing them by PAN_SLOP; a pinch starts from here.
+      if (pinch) restart();
       g.panning = true;
       C.hold(true);
     } else if (pinch) {
