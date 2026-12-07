@@ -479,3 +479,28 @@ test('smoother: points sharing a timestamp are spaced one sample apart', () => {
   assert.ok(Math.abs(a.pr - b.pr) < 0.02, a.pr + ' vs ' + b.pr);
   assert.ok(Math.abs(l.pr - b.pr) > Math.abs(a.pr - b.pr));
 });
+
+test('predict: follows a fast circle instead of shooting off along a tangent', () => {
+  // A pen going round a circle of radius 50 px, four times a second, at 240 Hz.
+  const R = 50, w = 2 * Math.PI * 4 / 1000;
+  const at = t => ({ x: R * Math.cos(w * t), y: R * Math.sin(w * t), t });
+  const hist = [];
+  for (let t = 0; t <= 24; t += 4) hist.push(at(t));
+  const ps = M.predict(hist, 24, 40);
+  assert.ok(ps.length >= 4);
+  for (let i = 0; i < ps.length; i += 2) {
+    assert.ok(Math.abs(Math.hypot(ps[i], ps[i + 1]) - R) < 1.5, 'stays on the circle: ' + Math.hypot(ps[i], ps[i + 1]));
+  }
+  // Ahead of the pen along the circle, never more than MAX_TURN round it.
+  const end = Math.atan2(ps[ps.length - 1], ps[ps.length - 2]);
+  assert.ok(end > w * 24 && end - w * 24 <= 0.81);
+});
+
+test('predict: straight lines stay straight, capped in length; still pen predicts nothing', () => {
+  const hist = [0, 4, 8, 12, 16, 20, 24].map(t => ({ x: t * 3, y: 0, t }));
+  const ps = M.predict(hist, 24, 40);
+  for (let i = 1; i < ps.length; i += 2) assert.ok(Math.abs(ps[i]) < 1e-9);
+  assert.ok(Math.abs(ps[ps.length - 2] - (72 + 40)) < 1e-6);
+  assert.deepEqual(M.predict([0, 4, 8, 12].map(t => ({ x: 5, y: 5, t })), 24, 40), []);
+  assert.deepEqual(M.predict([{ x: 0, y: 0, t: 0 }, { x: 1, y: 0, t: 4 }], 24, 40), []);
+});

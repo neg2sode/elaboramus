@@ -101,7 +101,12 @@
     if (e.pointerType === 'touch') return touchDown(e);
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'mouse' && forceSeen) force = 1;   // pointerdown comes before mousedown
-    if (drawId !== null && drawType !== 'touch') return;
+    if (drawId !== null && drawType !== 'touch') {
+      // There is one Pencil: a new touch of it means the last one's lift never
+      // arrived. Keep that stroke and draw this one, rather than ignoring the Pencil.
+      if (drawType !== 'pen' || e.pointerType !== 'pen') return;
+      P().up(); drawId = null; drawType = '';
+    }
     e.preventDefault();
     if (e.pointerType === 'pen') {
       U().pencilSeen();
@@ -209,22 +214,18 @@
     // enough to follow a turn.
     while (hist.length > 2 && hist[hist.length - 1].t - hist[0].t > 24) hist.shift();
     // The tip: the pen's latest position (even when too close to keep), then
-    // where it is going: the browser's prediction, or a short straight one
-    // from the last few milliseconds' speed. It is redrawn on every move, so
-    // a wrong guess lasts one frame.
+    // where it is going: the browser's prediction, or our own, which follows
+    // the pen's speed and turning rate over the last few milliseconds
+    // (model.js, predict). It is redrawn on every move, so a wrong guess lasts
+    // one frame.
     const q = C.toPage(e.clientX, e.clientY), tip = [q.x, q.y];
     const pred = e.getPredictedEvents ? e.getPredictedEvents() : [];
     if (pred.length) {
       for (const ev of pred) { const r = C.toPage(ev.clientX, ev.clientY); tip.push(r.x, r.y); }
     } else {
-      const a = hist[0], b = hist[hist.length - 1], dt = b.t - a.t;
       const [ahead, most] = PREDICT[e.pointerType] || PREDICT.touch;
-      if (dt >= 6) {
-        let dx = (b.x - a.x) / dt * ahead, dy = (b.y - a.y) / dt * ahead;
-        const L = Math.hypot(dx, dy);
-        if (L > most) { dx *= most / L; dy *= most / L; }
-        if (L > 1) { const r = C.toPage(e.clientX + dx, e.clientY + dy); tip.push(r.x, r.y); }
-      }
+      const ps = Elab.model.predict(hist, ahead, most);
+      for (let i = 0; i < ps.length; i += 2) { const r = C.toPage(ps[i], ps[i + 1]); tip.push(r.x, r.y); }
     }
     P().tip(tip);
   }

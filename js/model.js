@@ -93,6 +93,50 @@
     };
   }
 
+  // ---------- tip prediction ----------
+  // Where the pen is going, when the browser can't say: points [x, y, …]
+  // after the last of `hist` ([{x, y, t}], oldest first, spanning a few tens
+  // of ms). A straight guess along the recent speed poked out of fast curves
+  // as short straight lines (on a quick circle the pen turns by half a radian
+  // in 24 ms). So the guess follows the pen's current turning rate: the
+  // heading of the older half of `hist` and of the newer half give the turn
+  // per ms, and the tip continues along that arc. It looks `aheadMs` ahead,
+  // less when the turn over that time would pass MAX_TURN (a tight or
+  // uncertain curve) or the path would pass `most` units.
+  const MAX_TURN = 0.8, PREDICT_STEP = 4;   // radians; ms between predicted points
+  function predict(hist, aheadMs, most) {
+    const n = hist.length;
+    if (n < 3) return [];
+    const a = hist[0], b = hist[n - 1];
+    const tm = (a.t + b.t) / 2;
+    let k = 1;
+    for (let i = 2; i < n - 1; i++) if (Math.abs(hist[i].t - tm) < Math.abs(hist[k].t - tm)) k = i;
+    const m = hist[k];
+    const d0 = m.t - a.t, d1 = b.t - m.t;
+    if (d0 < 2 || d1 < 2) return [];
+    const vx0 = (m.x - a.x) / d0, vy0 = (m.y - a.y) / d0;
+    const vx1 = (b.x - m.x) / d1, vy1 = (b.y - m.y) / d1;
+    const speed = Math.hypot(vx1, vy1);
+    if (speed < 0.03 || Math.hypot(vx0, vy0) < 0.03) return [];   // px/ms: barely moving
+    let turn = Math.atan2(vy1, vx1) - Math.atan2(vy0, vx0);
+    if (turn > Math.PI) turn -= 2 * Math.PI; else if (turn < -Math.PI) turn += 2 * Math.PI;
+    const w = turn / ((d0 + d1) / 2);                  // radians per ms
+    let T = Math.min(aheadMs, most / speed);
+    if (Math.abs(w) * T > MAX_TURN) T = MAX_TURN / Math.abs(w);
+    // The newer chord's heading belongs to its middle; bring it up to now.
+    let h = Math.atan2(vy1, vx1) + w * d1 / 2;
+    let x = b.x, y = b.y;
+    const steps = Math.max(1, Math.ceil(T / PREDICT_STEP)), dt = T / steps;
+    const out = [];
+    for (let i = 0; i < steps; i++) {
+      const hm = h + w * dt / 2;                       // midpoint heading: follows the arc closely
+      x += Math.cos(hm) * speed * dt; y += Math.sin(hm) * speed * dt;
+      h += w * dt;
+      out.push(x, y);
+    }
+    return out;
+  }
+
   // ---------- stroke geometry ----------
   // A stroke's centre line runs through the midpoints of its points, curving
   // (quadratically) around each point: piece 0 is the straight head from the
@@ -640,7 +684,7 @@
     PAGE_W,
     exportPage, parseExport,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, smoother, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
+    clock, order, clean, roundPoints, widthAt, smoother, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
     sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,

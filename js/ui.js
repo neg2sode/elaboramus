@@ -695,8 +695,9 @@
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishRename(false); }
     });
     $('menu-rename').addEventListener('blur', () => finishRename(true));
-    // A tap outside the menu closes it, and doesn't also draw.
-    // A tap outside the menu or the pen panel closes it, and doesn't also draw.
+    // A tap outside a menu or panel closes it, and doesn't also draw; the
+    // Apple Pencil closes it and draws (the person has gone back to drawing,
+    // and its first stroke went missing).
     document.addEventListener('pointerdown', e => {
       const t = e.target;
       let closed = false;
@@ -705,7 +706,7 @@
       if (eraserOpen() && !$('eraser-panel').contains(t) && !$('eraser').contains(t)) { closeEraser(); closed = true; }
       if (tapOpen() && !$('tap-menu').contains(t)) { closeTapMenu(); closed = true; }
       if (colsOpen && !$('sel-colours').contains(t)) { colsOpen = false; placeSelMenu(); }
-      if (closed && $('scroller').contains(t)) { e.preventDefault(); e.stopPropagation(); }
+      if (closed && $('scroller').contains(t) && e.pointerType !== 'pen') { e.preventDefault(); e.stopPropagation(); }
     }, true);
     addEventListener('keydown', arrowKeys);
     addEventListener('keydown', e => {
