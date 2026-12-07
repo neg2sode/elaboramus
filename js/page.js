@@ -13,6 +13,12 @@
   let cur = null, lastPr = 0.5;        // stroke being drawn
   let smooth = null, lastRaw = null;   // its input smoothing (model.js smoother), and the pen's newest raw position
   const SMOOTH_MS = 10, PRESSURE_MS = 25, MIN_STEP = 1;   // ms, ms, CSS px between kept points
+  // The Pencil's position is averaged over longer. Safari hands over 480 Pencil
+  // samples a second, but they follow straight lines between positions that
+  // change about 120 times a second (iPad, Dec 7, 2026); averaged over 10 ms,
+  // fast circles kept those corners and looked like polygons. 20 ms covers two
+  // of them, rounding the corners as a finger's line is.
+  const PEN_SMOOTH_MS = 20;
   let sent = 0, sendT = 0;             // points of `cur` already announced
   let erasing = null, lastQ = null;    // eraser gesture: original id -> { s, pieces: what is left, shown meanwhile }
   let saveT = 0, thumbFor = '', undoDirty = false;
@@ -212,7 +218,7 @@
       return;
     }
     const pen = ui().pen();
-    smooth = M.smoother(SMOOTH_MS, PRESSURE_MS);
+    smooth = M.smoother(q.pen ? PEN_SMOOTH_MS : SMOOTH_MS, PRESSURE_MS);
     lastRaw = smooth({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
     lastPr = pen.pr ? q.pr : 0.5;
     cur = { id: M.strokeId(client, seq++), c: pen.c, w: pen.w, pr: pen.pr, p: [q.x, q.y, lastPr] };
@@ -253,11 +259,14 @@
 
   function up() {
     if (cur) {
-      // The stroke ends exactly where the pen lifted (smoothing trails a little).
-      const p = cur.p, n = p.length;
-      if (lastRaw && n >= 3 && Math.hypot(lastRaw.x - p[n - 3], lastRaw.y - p[n - 2]) > 0.05) {
-        const L = Math.hypot(lastRaw.x - p[n - 3], lastRaw.y - p[n - 2]);
-        p.push(lastRaw.x, lastRaw.y, cur.pr ? M.limitPressure(p[n - 1], lastRaw.pr, L, cur.w) : 0.5);
+      // The stroke ends exactly where the pen lifted (smoothing trails a
+      // little), reaching it along the smoother's tail.
+      const p = cur.p;
+      if (lastRaw && smooth) {
+        for (const a of smooth.tail()) {
+          const n = p.length, L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
+          if (L > 0.05) p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w) : 0.5);
+        }
       }
       lastRaw = null;
       clearTimeout(sendT); sendT = 0;

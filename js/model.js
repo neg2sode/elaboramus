@@ -76,21 +76,37 @@
   // them, the pressure only moved once per batch and the width stepped at
   // every batch (a kink every frame). So each point is taken to come at least
   // `minDtMs` (one Pencil sample) after the one before.
+  // A raw point that repeats the one before (same place, pressure and
+  // timestamp) adds nothing and is skipped: counted, it would make time run fast. `tail()`
+  // gives the points from the last mean to the last raw point, dropping the
+  // oldest raw point each time, so a stroke ends where the pen lifted along
+  // a curve instead of a straight jump.
   function smoother(windowMs, tauMs, minDtMs) {
     const buf = [];
     const minDt = minDtMs === undefined ? 4 : minDtMs;
-    let pr = null, lastT = -Infinity;
-    return function push(q0) {
+    let pr = null, lastT = -Infinity, last = null, out = null;
+    const mean = from => {
+      let x = 0, y = 0;
+      for (let i = from; i < buf.length; i++) { x += buf[i].x; y += buf[i].y; }
+      return { x: x / (buf.length - from), y: y / (buf.length - from), pr, t: lastT };
+    };
+    function push(q0) {
+      if (last && q0.x === last.x && q0.y === last.y && q0.pr === last.pr && q0.t === last.t) return out;
+      last = q0;
       const q = { x: q0.x, y: q0.y, pr: q0.pr, t: Math.max(q0.t, lastT + minDt) };
       buf.push(q);
       while (buf.length > 1 && q.t - buf[0].t > windowMs) buf.shift();
       if (pr === null) pr = q.pr;
       else pr += (q.pr - pr) * (1 - Math.exp(-(q.t - lastT) / tauMs));
       lastT = q.t;
-      let x = 0, y = 0;
-      for (const b of buf) { x += b.x; y += b.y; }
-      return { x: x / buf.length, y: y / buf.length, pr, t: q.t };
+      return (out = mean(0));
+    }
+    push.tail = () => {
+      const pts = [];
+      for (let i = 1; i < buf.length; i++) pts.push(mean(i));
+      return pts;
     };
+    return push;
   }
 
   // ---------- pressure along the line ----------

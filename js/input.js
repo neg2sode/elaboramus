@@ -88,6 +88,7 @@
   function pagePoint(e) {
     const q = C.toPage(e.clientX, e.clientY);
     q.t = e.timeStamp;
+    q.pen = e.pointerType === 'pen';
     q.pr = e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5)
       : e.pointerType === 'mouse' && force > 0 ? forcePressure(force) : 0.5;
     return q;
@@ -209,30 +210,48 @@
   // Behind ?debug: how many samples a second the browser hands over while
   // drawing, and how many per event (1 means no coalesced events).
   let debug = null;
-  function debugCount(e, k) {
-    if (debug === null) debug = new URLSearchParams(location.search).has('debug') ? { n: 0, ev: 0, tm: 0, t0: 0, el: null } : false;
+  // Each raw sample is also drawn as a dot (red where it repeats the sample
+  // before), cleared when the next stroke starts.
+  function debugCount(e, evs) {
+    if (debug === null) debug = new URLSearchParams(location.search).has('debug') ? { n: 0, ev: 0, tm: 0, dup: 0, t0: 0, el: null } : false;
     if (!debug) return;
     const now = performance.now();
     if (!debug.el) {
       debug.el = document.createElement('div');
       debug.el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9;font:12px ui-monospace,monospace;color:var(--sub);pointer-events:none';
       document.body.appendChild(debug.el);
+      debug.cv = document.createElement('canvas');
+      debug.cv.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:9;pointer-events:none';
+      document.body.appendChild(debug.cv);
     }
+    const cv = debug.cv, d = devicePixelRatio || 1;
+    if (cv.width !== Math.round(innerWidth * d)) { cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d); }
+    const g = cv.getContext('2d');
+    if (debug.stroke !== drawAt) { debug.stroke = drawAt; g.clearRect(0, 0, cv.width, cv.height); debug.prev = null; }
+    const list = evs.length ? evs : [e];
+    for (const ev of list) {
+      const same = debug.prev && ev.clientX === debug.prev.x && ev.clientY === debug.prev.y;
+      if (same) debug.dup++;
+      g.fillStyle = same ? '#ff3b30' : '#8e8e93';
+      g.fillRect(ev.clientX * d - 1.5 * d, ev.clientY * d - 1.5 * d, 3 * d, 3 * d);
+      debug.prev = { x: ev.clientX, y: ev.clientY };
+    }
+    const k = list.length;
     if (now - debug.t0 > 1000) {
       if (debug.t0 && now - debug.t0 < 1200) {
         const sec = (now - debug.t0) / 1000;
         debug.el.textContent = e.pointerType + ': ' + Math.round(debug.n / sec) + ' samples/s, ' +
-          Math.round(debug.ev / sec) + ' events/s, ' + Math.round(debug.tm / sec) + ' touchmove/s, coalesced ' +
+          Math.round(debug.ev / sec) + ' events/s, ' + Math.round(debug.tm / sec) + ' touchmove/s, ' + Math.round(debug.dup / sec) + ' repeats/s, coalesced ' +
           (e.getCoalescedEvents ? 'yes' : 'no');
       }
-      debug.t0 = now; debug.n = 0; debug.ev = 0; debug.tm = 0;
+      debug.t0 = now; debug.n = 0; debug.ev = 0; debug.tm = 0; debug.dup = 0;
     }
     debug.n += k; debug.ev++;
   }
 
   function drawMove(e) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    if (debug !== false) debugCount(e, evs.length || 1);
+    if (debug !== false) debugCount(e, evs);
     for (const ev of evs.length ? evs : [e]) {
       P().move(pagePoint(ev));
       const t = Math.max(ev.timeStamp, hist[hist.length - 1].t + SAMPLE_MS);

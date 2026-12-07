@@ -515,3 +515,29 @@ test('limitPressure: width grows only as the pen travels, and narrows faster', (
   // Small changes over a long move pass through.
   assert.equal(M.limitPressure(0.4, 0.45, 50, 4), 0.45);
 });
+
+test('smoother: skips repeated samples; tail runs from the last mean to the last raw point', () => {
+  const s = M.smoother(20, 25);
+  const a = s({ x: 0, y: 0, pr: 0.5, t: 0 });
+  s({ x: 10, y: 0, pr: 0.5, t: 4 });
+  const b = s({ x: 10, y: 0, pr: 0.5, t: 4 });          // an exact repeat changes nothing
+  assert.deepEqual(b, { x: 5, y: 0, pr: 0.5, t: 4 });
+  s({ x: 20, y: 0, pr: 0.5, t: 8 });
+  const tail = s.tail();
+  assert.deepEqual(tail.map(p => p.x), [15, 20]);
+  assert.equal(a.x, 0);
+});
+
+test('smoother: a 20 ms window rounds the corners of a polyline sampled between them', () => {
+  // A square-ish path whose real positions change every 8 ms, with samples
+  // every 2 ms in between on straight lines (as Safari gives the Pencil).
+  const corners = [[0, 0], [40, 0], [40, 40], [0, 40], [0, 0]];
+  const s = M.smoother(20, 25), out = [];
+  for (let t = 0; t <= 32; t += 2) {
+    const k = Math.min(3, Math.floor(t / 8)), f = (t - k * 8) / 8;
+    const [x0, y0] = corners[k], [x1, y1] = corners[k + 1];
+    out.push(s({ x: x0 + (x1 - x0) * f, y: y0 + (y1 - y0) * f, pr: 0.5, t }));
+  }
+  // No kept point lands on a corner: they are cut.
+  for (const p of out.slice(5)) assert.ok(Math.hypot(p.x - 40, p.y - 40) > 5);
+});
