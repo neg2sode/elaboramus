@@ -43,6 +43,7 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `sw.js` | Service worker: keeps a copy of the app so it opens and draws offline. The deploy stamps its `VERSION` with the commit sha |
 | `manifest.webmanifest`, `icons/` | Home Screen name and icons; `tools/icons.js` draws the icons (`node tools/icons.js`) |
 | `vendor/` | QR encoder, QR decoder, relay client library if used; each with its licence |
+| `ink-board/` | A separate product: the drawing engine packaged as an embeddable writing board for other sites (ES modules, one board per element, saved per board id). See `ink-board/README.md`. The service worker leaves it alone; the deploy copies it to `/ink-board/` |
 | `test/*.test.js` | Node tests with `node:test` and `node:assert/strict` |
 | `docs/`, `design/` | These docs and the design boards |
 | `.github/workflows/pages.yml` | Test and deploy to GitHub Pages |

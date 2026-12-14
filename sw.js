@@ -57,6 +57,9 @@ if (typeof module === 'object' && module.exports) {
     if (req.method !== 'GET') return;
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
+    // The ink board (its demo and module) is a separate product: left to the
+    // network, so its demo page is never cached as this app's page.
+    if (url.pathname.includes('/ink-board/')) return;
     if (req.mode === 'navigate') {
       // Any address on the site is the one page (#/page/…, #482917, ?sysundo).
       e.respondWith(networkFirst(req, './'));

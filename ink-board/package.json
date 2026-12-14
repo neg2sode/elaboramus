@@ -1,0 +1,8 @@
+{
+  "name": "ink-board",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "ink-board.js",
+  "license": "UNLICENSED"
+}
