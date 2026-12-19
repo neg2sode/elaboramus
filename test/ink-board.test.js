@@ -21,8 +21,10 @@ test('ink-board parity: smoothing, pressure limit and prediction match the Elabo
   const a = B.smoother(20, 25, 4), b = E.smoother(20, 25, 4);
   for (const q of pts) assert.deepEqual(a(q), b(q));
   assert.deepEqual(a.tail(), b.tail());
-  for (const [prev, pr, L, w] of [[0.5, 0.9, 1, 2.2], [0.5, 0.1, 3, 2.2], [0.2, 0.8, 0.1, 9]])
-    assert.equal(B.limitPressure(prev, pr, L, w), E.limitPressure(prev, pr, L, w));
+  for (const [prev, pr, L, w, u] of [[0.5, 0.9, 1, 2.2], [0.5, 0.1, 3, 2.2], [0.2, 0.8, 0.1, 9], [0.3, 0.9, 4, 1.2, 0.5]])
+    assert.equal(B.limitPressure(prev, pr, L, w, u), E.limitPressure(prev, pr, L, w, u));
+  const end = pts.flatMap(q => [q.x, q.y, q.pr]);
+  assert.deepEqual(B.settleEnd(end.slice(), 16), E.settleEnd(end.slice(), 16));
   const hist = pts.slice(0, 8).map(q => ({ x: q.x, y: q.y, t: q.t + q.x / 50 }));
   assert.deepEqual(B.predict(hist, 24, 40), E.predict(hist, 24, 40));
 });

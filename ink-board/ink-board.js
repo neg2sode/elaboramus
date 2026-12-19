@@ -29,6 +29,7 @@ const STROKE_ERASE_R = 10;
 
 // ---------- feel (the values Elaboramus runs with, tested on iPad) ----------
 const SMOOTH_MS = 10, PEN_SMOOTH_MS = 20, PRESSURE_MS = 25, SAMPLE_MS = 4;
+const END_RUN = 16;   // CSS px at the end of a stroke that may narrow but not widen (M.settleEnd)
 const MIN_STEP = 1;                              // CSS px between kept points
 const PREDICT = { pen: [24, 40], touch: [14, 28], mouse: [14, 28] };   // ms ahead, at most CSS px
 const TAP_MS = 300, TAP_MOVE = 10;
@@ -606,7 +607,7 @@ export function createBoard(host, options) {
     const p = cur.p, n = p.length;
     const L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
     if (L < MIN_STEP / s) return;
-    p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w) : 0.5);
+    p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w, 1 / s) : 0.5);
     paintLive();
   }
   function penUp() {
@@ -616,9 +617,10 @@ export function createBoard(host, options) {
       if (lastRaw && smooth) {
         for (const a of smooth.tail()) {
           const n = p.length, L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
-          if (L > 0.05) p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w) : 0.5);
+          if (L > 0.05) p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w, 1 / s) : 0.5);
         }
       }
+      if (cur.pr) M.settleEnd(p, END_RUN / s);
       lastRaw = null;
       const st = { id: cur.id, t: clk.next(), c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
       cur = null;

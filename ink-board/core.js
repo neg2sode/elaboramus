@@ -99,11 +99,28 @@ export function smoother(windowMs, tauMs, minDtMs) {
 // widen by at most WIDEN of the distance moved and narrow by at most NARROW.
 // Without this, pressure rising as the pen slows (a turn, a pause, a lift)
 // swells the ink into a blot. `prev` is the last kept pressure, `L` the
-// distance from that point, `w` the pen width.
-const WIDEN = 0.1, NARROW = 0.25;
-export function limitPressure(prev, pr, L, w) {
-  const per = L / (0.7 * w);
+// distance from that point, `w` the pen width, `unit` board units per CSS px.
+// Below MIN_RUN CSS px the width counts as MIN_RUN, so thin pens are limited
+// by hand travel too (Elaboramus model.js explains).
+const WIDEN = 0.1, NARROW = 0.25, MIN_RUN = 6;
+export function limitPressure(prev, pr, L, w, unit) {
+  const per = L / Math.max(0.7 * w, MIN_RUN * (unit || 1));
   return Math.min(prev + WIDEN * per, Math.max(prev - NARROW * per, pr));
+}
+
+// At the lift, the last `d` units (at most half the stroke) may narrow but
+// never widen. Changes `p` in place.
+export function settleEnd(p, d) {
+  const n = p.length / 3;
+  if (n < 3) return p;
+  const seg = i => Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]);
+  let total = 0;
+  for (let i = 1; i < n; i++) total += seg(i);
+  const run = Math.min(d, total / 2);
+  let s = n - 1;
+  for (let acc = 0; s > 0 && acc < run; s--) acc += seg(s);
+  for (let i = s + 1; i < n; i++) if (p[i * 3 + 2] > p[i * 3 - 1]) p[i * 3 + 2] = p[i * 3 - 1];
+  return p;
 }
 
 // ---------- tip prediction ----------

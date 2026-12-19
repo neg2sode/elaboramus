@@ -116,12 +116,35 @@
   // tail at the end). Like a real nib, the width now changes only as the pen
   // travels: its edge may widen by at most WIDEN of the distance moved, and
   // narrow by at most NARROW (quicker, so lifting still tapers).
+  // The rate was once set by the pen width alone, but the slowing before a
+  // lift is a stretch of the hand (about 10 CSS px), many widths of a thin
+  // pen, so Fine and Medium swelled as if unlimited. Below MIN_RUN CSS px the
+  // width counts as MIN_RUN: a pressure step takes as much hand travel on a
+  // thin pen as on a 9-wide one.
   // `prev` is the last kept point's pressure, `L` the distance from it (page
-  // units), `w` the pen width.
-  const WIDEN = 0.1, NARROW = 0.25;
-  function limitPressure(prev, pr, L, w) {
-    const per = L / (0.7 * w);                       // pressure step that moves the edge by L
+  // units), `w` the pen width, `unit` page units per CSS px (1 / zoom).
+  const WIDEN = 0.1, NARROW = 0.25, MIN_RUN = 6;
+  function limitPressure(prev, pr, L, w, unit) {
+    const per = L / Math.max(0.7 * w, MIN_RUN * (unit || 1));   // pressure step that moves the edge by L
     return Math.min(prev + WIDEN * per, Math.max(prev - NARROW * per, pr));
+  }
+
+  // When the pen lifts, the stroke's last `d` page units (at most half the
+  // stroke) may narrow but never widen: each point's pressure is at most the
+  // one before it. However slowly the width grows, a pen that slows and
+  // presses before lifting still grows it a little over that last stretch; a
+  // nib leaves no blob there. Changes `p` ([x, y, pr, …]) in place.
+  function settleEnd(p, d) {
+    const n = p.length / 3;
+    if (n < 3) return p;
+    const seg = i => Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]);
+    let total = 0;
+    for (let i = 1; i < n; i++) total += seg(i);
+    const run = Math.min(d, total / 2);
+    let s = n - 1;
+    for (let acc = 0; s > 0 && acc < run; s--) acc += seg(s);
+    for (let i = s + 1; i < n; i++) if (p[i * 3 + 2] > p[i * 3 - 1]) p[i * 3 + 2] = p[i * 3 - 1];
+    return p;
   }
 
   // ---------- tip prediction ----------
@@ -715,7 +738,7 @@
     PAGE_W,
     exportPage, parseExport,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, smoother, limitPressure, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
+    clock, order, clean, roundPoints, widthAt, smoother, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
     sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,

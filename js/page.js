@@ -19,6 +19,7 @@
   // fast circles kept those corners and looked like polygons. 20 ms covers two
   // of them, rounding the corners as a finger's line is.
   const PEN_SMOOTH_MS = 20;
+  const END_RUN = 16;   // CSS px at the end of a stroke that may narrow but not widen (M.settleEnd)
   let sent = 0, sendT = 0;             // points of `cur` already announced
   let erasing = null, lastQ = null;    // eraser gesture: original id -> { s, pieces: what is left, shown meanwhile }
   let saveT = 0, thumbFor = '', undoDirty = false;
@@ -237,7 +238,7 @@
     const p = cur.p, n = p.length;
     const L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
     if (L < MIN_STEP / C.scale()) return;
-    lastPr = cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w) : 0.5;
+    lastPr = cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w, 1 / C.scale()) : 0.5;
     p.push(a.x, a.y, lastPr);
     C.paintLive();
     if (!sendT) sendT = setTimeout(sendPoints, 40);
@@ -265,9 +266,10 @@
       if (lastRaw && smooth) {
         for (const a of smooth.tail()) {
           const n = p.length, L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
-          if (L > 0.05) p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w) : 0.5);
+          if (L > 0.05) p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w, 1 / C.scale()) : 0.5);
         }
       }
+      if (cur.pr) M.settleEnd(p, END_RUN / C.scale());
       lastRaw = null;
       clearTimeout(sendT); sendT = 0;
       sendPoints();
