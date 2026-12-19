@@ -31,7 +31,6 @@ jobs:
           mkdir _site
           cp -R css js icons manifest.webmanifest _site/
           if [ -d vendor ]; then cp -R vendor _site/; fi
-          cp -R ink-board _site/
           sed "s#^const VERSION = 'dev';#const VERSION = '${GITHUB_SHA}';#" sw.js > _site/sw.js
           grep -c "const VERSION = '${GITHUB_SHA}';" _site/sw.js
           touch _site/.nojekyll
