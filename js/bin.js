@@ -65,7 +65,7 @@
       th.append(picture(r, url.get(r.id)));
       const back = document.createElement('span');
       back.className = 'back';
-      back.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
+      back.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
       th.append(back);
       const nm = document.createElement('span');
       nm.className = 'name';

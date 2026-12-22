@@ -217,11 +217,20 @@ body.carrying, body.carrying * { cursor: grabbing !important; }
 #bin-items .thumb { display: block; border-radius: 10px; }
 #bin-items button:focus-visible .thumb { outline: 2px solid var(--text); outline-offset: 2px; }
 #bin-items .name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* With a mouse, a return arrow floats over the page under the pointer (or the
+   one with keyboard focus), like the play button on a video. On touch, a tap is enough. */
 #bin-items .back {
-  position: absolute; right: 5px; bottom: 5px; width: 22px; height: 22px; border-radius: 50%;
-  background: var(--text); color: var(--raised); display: grid; place-items: center;
+  position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 78%, transparent); color: var(--raised); box-shadow: var(--shadow-bar);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  display: grid; place-items: center; opacity: 0; transform: scale(.8); transition: opacity .15s, transform .2s cubic-bezier(.3, 1.5, .5, 1);
 }
-#bin-items .back svg { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#bin-items .back svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#bin-items button:focus-visible .back { opacity: 1; transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  #bin-items button:hover .back { opacity: 1; transform: none; }
+  #bin-items button:active .back { transform: scale(.92); }
+}
 .bin-btns { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 #bin-what { margin-right: auto; line-height: 1.3; color: var(--sub); }
 .bin-btns .btn { flex: none; padding: 0 14px; white-space: nowrap; }

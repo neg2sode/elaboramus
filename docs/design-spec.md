@@ -85,7 +85,7 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 **The bin** (`js/bin.js`) stands in Home's bottom-right corner, a plain grey can.
 
 - **In:** carry a page over it and let go. Nothing is asked, because nothing is lost yet. A mouse picks a card up as it moves; a finger or Pencil rests on it for 0.3 s or swipes sideways (up and down scrolls). Over the bin the page shrinks around the finger. On a keyboard, Delete on a focused card.
-- **Inside:** the last three pages stick out of the top. Pressing the bin opens a panel above it, newest first; pressing a page puts it back.
+- **Inside:** the last three pages stick out of the top. Pressing the bin opens a panel above it, newest first; pressing a page puts it back. With a mouse, a round return arrow floats over the page under the pointer (or the one with keyboard focus); on touch there is no arrow.
 - **Gone:** Empty bin… turns into the question in the same place ("All 3, gone for good?", Keep / Empty bin). It never empties itself.
 - A page in the bin doesn't open from a link. Joining or importing it takes it out. Another tab that has it open returns to Home.
 - Delete page in the page menu still deletes at once, after its confirmation.
