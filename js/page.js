@@ -472,7 +472,9 @@
     const blob = await C.thumbnail(list);
     if (!blob) return;
     thumbFor = key;
-    await S.updatePage(id, r => { r.thumb = blob; r.thumbKey = key; });
+    // Bytes, not the Blob: see renderHome in ui.js.
+    const bytes = await blob.arrayBuffer();
+    await S.updatePage(id, r => { r.thumb = bytes; r.thumbKey = key; });
   }
 
   // A page joined from a pairing code takes the name the other device gives it.

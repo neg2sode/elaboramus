@@ -465,13 +465,16 @@
       th.className = 'thumb';
       const img = document.createElement('img');
       img.alt = '';
-      if (rec.thumb instanceof Blob) {
-        const u = URL.createObjectURL(rec.thumb);
+      // Never show the broken-image icon: an image that fails just stays blank.
+      img.onerror = () => img.removeAttribute('src');
+      const has = rec.thumb instanceof ArrayBuffer;
+      if (has) {
+        const u = URL.createObjectURL(new Blob([rec.thumb], { type: 'image/png' }));
         urls.push(u);
         img.src = u;
       }
       th.append(img);
-      if (!(rec.thumb instanceof Blob) || rec.thumbKey !== thumbKeyFor(rec)) stale.push([rec, img]);
+      if (!has || rec.thumbKey !== thumbKeyFor(rec)) stale.push([rec, img]);
       const text = document.createElement('div');
       text.className = 'card-text';
       const name = document.createElement('span');
@@ -489,15 +492,17 @@
     nb.addEventListener('click', newPage);
     frag.append(nb);
     grid.replaceChildren(frag);
-    // Pages without a thumbnail for this look (new, imported, migrated, or
-    // changed in another tab) get one drawn from their strokes.
+    // Pages without a thumbnail for this look (new, imported, migrated, stored
+    // as a Blob by an older version, or changed in another tab) get one drawn
+    // from their strokes. Thumbnails are stored as bytes, not Blobs: Safari can
+    // hand back a Blob from IndexedDB whose URL no longer loads.
     for (const [rec, img] of stale) {
       if (gen !== homeGen || !atHome()) return;
       const data = await S.loadPage(rec.id);
       const blob = await C.thumbnail(data.strokes);
       if (!blob || gen !== homeGen) return;
-      const key = thumbKeyFor(rec);
-      await S.updatePage(rec.id, r => { r.thumb = blob; r.thumbKey = key; });
+      const key = thumbKeyFor(rec), bytes = await blob.arrayBuffer();
+      await S.updatePage(rec.id, r => { r.thumb = bytes; r.thumbKey = key; });
       const u = URL.createObjectURL(blob);
       urls.push(u);
       img.src = u;
