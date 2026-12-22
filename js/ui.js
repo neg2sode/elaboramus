@@ -439,7 +439,7 @@
 
   // ---------- Home ----------
   let urls = [], homeT = 0, homeGen = 0;
-  const thumbKeyFor = rec => (C.isDark() ? 'd' : 'l') + ':' + (rec.clock || 0);
+  const thumbKeyFor = rec => C.thumbKey(rec.clock, rec.view);
 
   function scheduleHome() {
     if (!atHome()) return;
@@ -492,14 +492,18 @@
     nb.addEventListener('click', newPage);
     frag.append(nb);
     grid.replaceChildren(frag);
-    // Pages without a thumbnail for this look (new, imported, migrated, stored
+    redrawStale(stale, gen);
+  }
+
+  async function redrawStale(stale, gen) {
+    // Pages without a thumbnail for this look and view (new, imported, migrated, stored
     // as a Blob by an older version, or changed in another tab) get one drawn
     // from their strokes. Thumbnails are stored as bytes, not Blobs: Safari can
     // hand back a Blob from IndexedDB whose URL no longer loads.
     for (const [rec, img] of stale) {
       if (gen !== homeGen || !atHome()) return;
       const data = await S.loadPage(rec.id);
-      const blob = await C.thumbnail(data.strokes);
+      const blob = await C.thumbnail(data.strokes, rec.view);
       if (!blob || gen !== homeGen) return;
       const key = thumbKeyFor(rec), bytes = await blob.arrayBuffer();
       await S.updatePage(rec.id, r => { r.thumb = bytes; r.thumbKey = key; });
@@ -548,6 +552,7 @@
     const want = m ? m[1] : null;
     const cur = P.current();
     if (cur && cur.id === want) { showPage(); return; }
+    const zoom = cur && !want ? zoomOutStart() : null;   // a still of the page, before it closes
     closeMenu();
     closePanel();
     closeEraser();
@@ -568,7 +573,48 @@
     document.body.classList.add('at-home');
     document.title = 'Elaboramus';
     await renderHome();
+    if (zoom) zoomOutEnd(zoom, cur.id);
     if (left) maybeInstallHint();
+  }
+
+  // ---------- zoom out to Home ----------
+  // Leaving a page for Home, a still of the page shrinks into the page's card,
+  // whose thumbnail shows the same view (canvas.js), then hands over to it.
+  function zoomOutStart() {
+    if (!Element.prototype.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    const snap = C.snapshot();
+    const box = document.createElement('div');
+    box.className = 'zoom-out';
+    box.setAttribute('aria-hidden', 'true');
+    box.style.left = snap.x + 'px';
+    box.style.width = snap.w + 'px';
+    box.style.height = snap.H + 'px';
+    snap.canvas.style.left = -snap.x + 'px';
+    box.append(snap.canvas);
+    document.body.append(box);
+    return { box, snap };
+  }
+  async function zoomOutEnd({ box, snap }, id) {
+    const done = () => box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, fill: 'forwards' }).finished
+      .catch(() => {}).then(() => box.remove());
+    try {
+      const card = [...$('grid').querySelectorAll('a.card')].find(a => a.getAttribute('href') === '#/page/' + id);
+      const th = card && card.querySelector('.thumb');
+      const r = th && th.getBoundingClientRect();
+      if (!r || !r.width || r.bottom < 0 || r.top > innerHeight) { done(); return; }
+      const k = r.width / snap.w, dur = 420, easing = 'cubic-bezier(.2, .8, .2, 1)';
+      const a = box.animate([
+        { transform: 'none', height: snap.H + 'px', borderRadius: '0px' },
+        { transform: 'translate(' + (r.left - snap.x) + 'px,' + r.top + 'px) scale(' + k + ')',
+          height: r.height / k + 'px', borderRadius: 14 / k + 'px' },
+      ], { duration: dur, easing, fill: 'forwards' });
+      $('home').animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: dur, easing });
+      await a.finished;
+      // The card's own image takes over once it can show.
+      const img = th.querySelector('img');
+      if (img && img.src) await Promise.race([img.decode().catch(() => {}), new Promise(res => setTimeout(res, 300))]);
+    } catch (e) { /* fall through: never leave the still on screen */ }
+    done();
   }
 
   function showPage() {

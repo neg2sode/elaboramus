@@ -597,19 +597,20 @@
   }
 
   // ---------- off-screen renders ----------
-  // Draw page units [y0, y0 + h) of `strokes`, k pixels per unit, onto a new
-  // canvas with the page colour behind (the current light or dark look).
-  function renderRegion(strokes, k, y0, h) {
+  // Draw page units [x0, x0 + w) × [y0, y0 + h) of `strokes`, k pixels per
+  // unit, onto a new canvas with the page colour behind (the current light or
+  // dark look). Without x0 and w, the page's whole width.
+  function renderRegion(strokes, k, y0, h, x0 = 0, w = M.PAGE_W) {
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(M.PAGE_W * k));
+    c.width = Math.max(1, Math.round(w * k));
     c.height = Math.max(1, Math.round(h * k));
     const g = c.getContext('2d');
     g.fillStyle = pageColor;
     g.fillRect(0, 0, c.width, c.height);
-    g.setTransform(k, 0, 0, k, 0, -y0 * k);
+    g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
     for (const st of strokes) {
       const b = st.b || (st.b = M.bbox(st));
-      if (b[1] < y0 + h && b[3] > y0) drawStroke(g, st);
+      if (b[1] < y0 + h && b[3] > y0 && b[0] < x0 + w && b[2] > x0) drawStroke(g, st);
     }
     return c;
   }
@@ -621,18 +622,48 @@
     return b;
   }
 
-  // Thumbnail: the top of the page (or of the ink, when it starts further down),
-  // in the card's 4:3 shape. Resolves to a PNG Blob.
+  // The part of the page a saved view {x, y, zoom} shows in this window, in
+  // page units: its top-left corner and width.
+  function viewRegion(v) {
+    v = v || {};
+    const k = (Math.min(W, MAX_CSS_W) / M.PAGE_W) * clampZoom(v.zoom);
+    const w = Math.min(M.PAGE_W, W / k);
+    return { x: Math.min(Math.max(0, v.x || 0), M.PAGE_W - w), y: Math.max(0, v.y || 0), w };
+  }
+
+  // Thumbnail: what the page showed when it was left (the top of its view, at
+  // the view's width), in the card's 4:3 shape. A page never opened (no view)
+  // shows its top, or the top of its ink when that starts further down.
+  // Resolves to a PNG Blob.
   const THUMB_W = 480, THUMB_H = 360;
-  function thumbnail(strokes) {
-    const h = (M.PAGE_W * THUMB_H) / THUMB_W;
-    let top = Infinity;
-    for (const st of strokes) { const bb = st.b || (st.b = M.bbox(st)); if (bb[1] < top) top = bb[1]; }
-    const y0 = top === Infinity || top < h * 0.6 ? 0 : Math.max(0, top - 40);
-    // At thumbnail size a medium line would be under a pixel: draw the ink twice as thick.
-    const bold = strokes.map(st => { const b = { c: st.c, w: st.w * 2, p: st.p }; b.b = M.bbox(b); return b; });
-    const c = renderRegion(bold, THUMB_W / M.PAGE_W, y0, h);
+  function thumbnail(strokes, view) {
+    if (!view) {
+      const h = (M.PAGE_W * THUMB_H) / THUMB_W;
+      let top = Infinity;
+      for (const st of strokes) { const bb = st.b || (st.b = M.bbox(st)); if (bb[1] < top) top = bb[1]; }
+      view = { x: 0, y: top === Infinity || top < h * 0.6 ? 0 : Math.max(0, top - 40), zoom: 1 };
+    }
+    const r = viewRegion(view);
+    // At thumbnail size a medium line on the whole page width would be under a
+    // pixel: draw the ink up to twice as thick, less when zoomed in.
+    const f = Math.max(1, (2 * r.w) / M.PAGE_W);
+    const bold = strokes.map(st => { const b = { c: st.c, w: st.w * f, p: st.p }; b.b = M.bbox(b); return b; });
+    const c = renderRegion(bold, THUMB_W / r.w, r.y, (r.w * THUMB_H) / THUMB_W, r.x, r.w);
     return new Promise(res => c.toBlob(b => res(b), 'image/png'));
+  }
+  // Which thumbnail a page record needs: look, clock and view.
+  const thumbKey = (clock, view) => (dark ? 'd' : 'l') + ':' + (clock || 0) +
+    (view ? ':' + [view.x, view.y, view.zoom].map(n => Math.round((n || 0) * 10) / 10).join(',') : '');
+
+  // A still of the window as the page shows it now, for the zoom out to Home,
+  // and where the visible part of the page sits in it (CSS px).
+  function snapshot() {
+    const c = document.createElement('canvas');
+    c.width = cv.width; c.height = cv.height;
+    c.getContext('2d').drawImage(cv, 0, 0);
+    c.style.cssText = 'position:absolute;left:0;top:0;width:' + W + 'px;height:' + H + 'px';
+    if (cv.style.transform) c.style.transform = cv.style.transform;
+    return { canvas: c, x: Math.max(0, left()), w: Math.min(cw, W), W, H };
   }
 
   window.Elab.canvas = {
@@ -644,7 +675,7 @@
     setList, appended, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
     setEraser(e) { eraser = e; invalidate(); },
     onRender: fn => renderHooks.push(fn),
-    renderRegion, inkBottom, thumbnail,
+    renderRegion, inkBottom, thumbnail, thumbKey, snapshot,
     isDark: () => dark,
     pageColor: () => pageColor,
     scale: () => s,

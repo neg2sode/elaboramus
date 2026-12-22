@@ -463,13 +463,13 @@
     });
   }
 
-  const thumbKey = () => (C.isDark() ? 'd' : 'l') + ':' + clk.t;
+  // The thumbnail shows what the page showed: it changes with the view too.
   async function saveThumb() {
     if (!rec) return;
-    const key = thumbKey();
+    const view = C.getView(), key = C.thumbKey(clk.t, view);
     if (key === thumbFor) return;
     const id = rec.id;
-    const blob = await C.thumbnail(list);
+    const blob = await C.thumbnail(list, view);
     if (!blob) return;
     thumbFor = key;
     // Bytes, not the Blob: see renderHome in ui.js.

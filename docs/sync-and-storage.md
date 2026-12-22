@@ -122,7 +122,7 @@ Every operation is saved to IndexedDB as it happens, one small record per stroke
 
 | Store | Key | Holds |
 | --- | --- | --- |
-| `pages` | page id | The page record, plus the view (`x`, `y` in page units and `zoom`) and a small thumbnail (PNG bytes as an ArrayBuffer, not a Blob, which Safari can fail to load back; drawn when leaving the page) |
+| `pages` | page id | The page record, plus the view (`x`, `y` in page units and `zoom`) and a small thumbnail (PNG bytes as an ArrayBuffer, not a Blob, which Safari can fail to load back; drawn when leaving the page, showing what the page showed then) |
 | `strokes` | `[page id, stroke id]` | One stroke: `t`, `c`, `w`, `p` |
 | `gone` | `[page id, stroke id]` | A tombstone's `t` |
 | `kv` | name | `pens` (3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `eraser` (mode and size), `name` (this device's name for others), `clip` (the clipboard's strokes), `undo:<page id>` (undo and redo), `lastPage`, and the one-time flags `pencilPrompted`, `undoHinted`, `installHinted` |

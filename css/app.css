@@ -99,6 +99,11 @@ html, body {
   background: var(--sunken); color: var(--text); touch-action: pan-y; overscroll-behavior: contain;
 }
 body:not(.at-home) #home { display: none; }
+/* Leaving a page: its still shrinks into its card (ui.js). */
+.zoom-out {
+  position: fixed; top: 0; z-index: 10; overflow: hidden; pointer-events: none;
+  transform-origin: 0 0; will-change: transform; background: var(--page);
+}
 body.at-home #c, body.at-home #live-ink, body.at-home #scroller, body.at-home #bar, body.at-home #menu, body.at-home #panel-wrap,
 body.at-home .pill-menu, body.at-home #tap-ring { display: none; }
 
