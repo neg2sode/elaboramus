@@ -33,7 +33,7 @@ const ASSETS = [
   'js/input.js',
   'js/ui.js',
 ];
-const STATIC = ['vendor/jsQR.js', 'manifest.webmanifest', 'icons/icon-32.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const STATIC = ['vendor/jsQR.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 const versioned = p => (VERSION === 'dev' ? p : p + '?v=' + VERSION);
 

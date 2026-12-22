@@ -1,54 +1,36 @@
-// Draws the app icons into icons/: a handwritten ß, one even pen stroke with a
-// touch of pressure at the foot of the stem and at the end of the lower bowl,
-// on the light page colour. The 32 px tab icon draws it bolder so it holds at
-// 16 px. Run: node tools/icons.js
+// Draws the home screen icons into icons/: one ink stroke on the light page
+// colour, the way a pen with pressure draws it. Run: node tools/icons.js
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const PAGE = [0xf7, 0xf7, 0xf7];   // --page in the light look
+const PAGE = [0xf7, 0xf7, 0xf7];
 const INK = [0x1d, 0x1d, 0x1f];
 
-// The ß as five cubic Béziers in 0–100 units: up the stem, over the top,
-// into the waist, round the lower bowl, curling in at the bottom.
-const ESS = [
-  [[33, 86], [33, 60], [32, 32], [37, 22]],
-  [[37, 22], [43, 10], [64, 10], [66, 24]],
-  [[66, 24], [68, 36], [58, 43], [49, 45]],
-  [[49, 45], [65, 46], [74, 56], [72, 67]],
-  [[72, 67], [70, 80], [57, 86], [46, 81]],
-];
+// A cubic Bézier in unit coordinates, and its pressure: thin, full, thin.
+const P0 = [0.24, 0.68], P1 = [0.30, 0.18], P2 = [0.64, 0.98], P3 = [0.76, 0.32];
 const bez = (a, b, c, d, t) => {
   const u = 1 - t;
   return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
 };
-const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-// Radius in 0–100 units at u, 0–5 along the five pieces: an even line, a
-// little heavier where the pen sets down at the foot of the stem and through
-// the bottom of the lower bowl, thinning smoothly as it lifts.
-function radius(u) {
-  return 3.5 * (1 + 0.3 * (1 - smooth(0, 0.9, u)) + 0.4 * smooth(3.6, 4.3, u) - 0.62 * smooth(4.3, 5, u));
-}
 
-function draw(size, weight = 1) {
+function draw(size) {
   const cover = new Float32Array(size * size);
-  const k = size / 100;
-  const N = 200;
+  const R = 0.05 * size;
+  const N = 400;
   const pts = [];
-  ESS.forEach((c, i) => {
-    for (let j = i ? 1 : 0; j <= N; j++) {
-      const t = j / N;
-      pts.push({
-        x: bez(c[0][0], c[1][0], c[2][0], c[3][0], t) * k,
-        y: bez(c[0][1], c[1][1], c[2][1], c[3][1], t) * k,
-        r: radius(i + t) * k * weight,
-      });
-    }
-  });
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    pts.push({
+      x: bez(P0[0], P1[0], P2[0], P3[0], t) * size,
+      y: bez(P0[1], P1[1], P2[1], P3[1], t) * size,
+      r: R * (0.3 + 0.7 * Math.sin(Math.PI * t)),
+    });
+  }
   // Each piece is a capsule with tapering radius; coverage from the distance
   // to its edge gives smooth edges without supersampling.
-  for (let i = 0; i < pts.length - 1; i++) {
+  for (let i = 0; i < N; i++) {
     const a = pts[i], b = pts[i + 1];
     const rMax = Math.max(a.r, b.r) + 1;
     const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - rMax)), x1 = Math.min(size - 1, Math.ceil(Math.max(a.x, b.x) + rMax));
@@ -61,8 +43,8 @@ function draw(size, weight = 1) {
         const d = Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
         const r = a.r + (b.r - a.r) * t;
         const c = Math.max(0, Math.min(1, r - d + 0.5));
-        const q = y * size + x;
-        if (c > cover[q]) cover[q] = c;
+        const k = y * size + x;
+        if (c > cover[k]) cover[k] = c;
       }
     }
   }
@@ -108,5 +90,4 @@ function png(size, raw) {
 const out = path.join(__dirname, '..', 'icons');
 fs.mkdirSync(out, { recursive: true });
 for (const s of [180, 192, 512]) fs.writeFileSync(path.join(out, `icon-${s}.png`), draw(s));
-fs.writeFileSync(path.join(out, 'icon-32.png'), draw(32, 1.5));
 console.log('icons written to', out);
