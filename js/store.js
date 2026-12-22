@@ -114,16 +114,23 @@
     });
   }
 
-  // Delete a page with its strokes and tombstones.
-  async function deletePage(id) {
+  // Delete a page with its strokes and tombstones. `binnedOnly`: leave it alone
+  // if it is no longer in the bin (another tab put it back).
+  async function deletePage(id, binnedOnly) {
     if (!db) return;
     const tx = db.transaction(['pages', 'strokes', 'gone', 'kv'], 'readwrite');
-    tx.objectStore('kv').delete('undo:' + id);
-    tx.objectStore('pages').delete(id);
-    tx.objectStore('strokes').delete(range(id));
-    tx.objectStore('gone').delete(range(id));
+    const g = tx.objectStore('pages').get(id);
+    let gone = false;
+    g.onsuccess = () => {
+      if (binnedOnly && !(g.result && g.result.binned)) return;
+      gone = true;
+      tx.objectStore('kv').delete('undo:' + id);
+      tx.objectStore('pages').delete(id);
+      tx.objectStore('strokes').delete(range(id));
+      tx.objectStore('gone').delete(range(id));
+    };
     await done(tx);
-    announce({ type: 'deleted', id });
+    if (gone) announce({ type: 'deleted', id });
   }
 
   // Replace a page's record, strokes and tombstones in one transaction (import).

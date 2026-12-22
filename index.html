@@ -57,6 +57,34 @@
     </div>
   </header>
   <div id="grid" class="grid"></div>
+  <!-- The bin: two drawings of one can, back and front, with the pages thrown in between them. -->
+  <div id="bin-wrap">
+    <button id="bin" type="button" aria-label="Bin, empty" aria-haspopup="dialog" aria-expanded="false" aria-controls="bin-pop" title="Bin">
+      <svg viewBox="0 0 64 72" aria-hidden="true">
+        <defs><linearGradient id="can-in" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="can-in0"/><stop offset="1" class="can-in1"/></linearGradient>
+        <filter id="can-blur" x="-20%" y="-100%" width="140%" height="300%"><feGaussianBlur stdDeviation="1.8"/></filter></defs>
+        <ellipse cx="32" cy="65.5" rx="19" ry="2.6" class="can-ground" filter="url(#can-blur)"/>
+        <rect x="9" y="10" width="46" height="12" rx="6" fill="url(#can-in)"/>
+        <path d="M9 16Q9 10 15 10H49Q55 10 55 16" class="can-rim far"/>
+      </svg>
+      <span id="bin-scraps" aria-hidden="true"></span>
+      <svg viewBox="0 0 64 72" aria-hidden="true">
+        <defs><linearGradient id="can-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="can-body0"/><stop offset="1" class="can-body1"/></linearGradient>
+        <linearGradient id="can-side" x1="0" x2="1"><stop offset="0" class="can-edge"/><stop offset=".3" class="can-clear"/><stop offset=".75" class="can-clear"/><stop offset="1" class="can-edge"/></linearGradient></defs>
+        <path d="M9 16Q9 22 15 22H49Q55 22 55 16L50.9 58.5Q50.4 64 45 64H19Q13.6 64 13.1 58.5Z" fill="url(#can-body)"/>
+        <path d="M9 16Q9 22 15 22H49Q55 22 55 16L50.9 58.5Q50.4 64 45 64H19Q13.6 64 13.1 58.5Z" fill="url(#can-side)"/>
+        <path d="M26 31V55M38 31V55" class="can-groove"/>
+        <path d="M9 16Q9 22 15 22H49Q55 22 55 16" class="can-rim"/>
+      </svg>
+    </button>
+    <div id="bin-pop" role="dialog" aria-label="Bin" hidden>
+      <h2>Bin</h2>
+      <p id="bin-none">Nothing in here</p>
+      <div id="bin-items"></div>
+      <div id="bin-row" class="bin-btns"><button id="bin-empty" class="btn" type="button">Empty bin…</button></div>
+      <div id="bin-sure" class="bin-btns" hidden><span id="bin-what"></span><button id="bin-keep" class="btn" type="button">Keep</button><button id="bin-yes" class="btn danger" type="button">Empty bin</button></div>
+    </div>
+  </div>
 </main>
 
 <!-- ---------- Page ---------- -->
@@ -215,6 +243,7 @@
 <script src="js/mesh.js"></script>
 <script src="js/pair-qr.js"></script>
 <script src="js/input.js"></script>
+<script src="js/bin.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>

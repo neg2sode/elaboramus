@@ -31,6 +31,7 @@ const ASSETS = [
   'js/mesh.js',
   'js/pair-qr.js',
   'js/input.js',
+  'js/bin.js',
   'js/ui.js',
 ];
 const STATIC = ['vendor/jsQR.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];

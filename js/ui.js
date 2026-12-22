@@ -4,7 +4,7 @@
    start-up. */
 (function () {
   'use strict';
-  const M = Elab.model, S = Elab.store, C = Elab.canvas, P = Elab.page, I = Elab.input, F = Elab.files, X = Elab.select;
+  const M = Elab.model, S = Elab.store, C = Elab.canvas, P = Elab.page, I = Elab.input, F = Elab.files, X = Elab.select, B = Elab.bin;
   const $ = id => document.getElementById(id);
 
   // Width presets in page units, and their dots in the panel (CSS px).
@@ -448,9 +448,12 @@
   }
 
   async function renderHome() {
+    if (B.busy()) return;              // a card is being carried: drawn once it is let go
     const gen = ++homeGen;
-    const pages = (await S.getPages()).sort((a, b) => (b.edited || 0) - (a.edited || 0));
-    if (gen !== homeGen) return;
+    const all = await S.getPages();
+    if (gen !== homeGen || B.busy()) return;
+    const pages = all.filter(r => !r.binned).sort((a, b) => (b.edited || 0) - (a.edited || 0));
+    const binned = all.filter(r => r.binned);
     $('count').textContent = pages.length === 1 ? '1 page' : pages.length + ' pages';
     for (const u of urls) URL.revokeObjectURL(u);
     urls = [];
@@ -461,6 +464,7 @@
       const a = document.createElement('a');
       a.className = 'card';
       a.href = '#/page/' + rec.id;
+      a.draggable = false;             // carried by bin.js, not dragged as a link
       const th = document.createElement('div');
       th.className = 'thumb';
       const img = document.createElement('img');
@@ -474,7 +478,7 @@
         img.src = u;
       }
       th.append(img);
-      if (!has || rec.thumbKey !== thumbKeyFor(rec)) stale.push([rec, img]);
+      if (!has || rec.thumbKey !== thumbKeyFor(rec)) stale.push([rec, () => [img]]);
       const text = document.createElement('div');
       text.className = 'card-text';
       const name = document.createElement('span');
@@ -492,6 +496,8 @@
     nb.addEventListener('click', newPage);
     frag.append(nb);
     grid.replaceChildren(frag);
+    B.draw(binned);
+    for (const rec of binned) if (!(rec.thumb instanceof ArrayBuffer) || rec.thumbKey !== thumbKeyFor(rec)) stale.push([rec, () => B.images(rec.id)]);
     redrawStale(stale, gen);
   }
 
@@ -500,7 +506,7 @@
     // as a Blob by an older version, or changed in another tab) get one drawn
     // from their strokes. Thumbnails are stored as bytes, not Blobs: Safari can
     // hand back a Blob from IndexedDB whose URL no longer loads.
-    for (const [rec, img] of stale) {
+    for (const [rec, images] of stale) {
       if (gen !== homeGen || !atHome()) return;
       const data = await S.loadPage(rec.id);
       const blob = await C.thumbnail(data.strokes, rec.view);
@@ -509,7 +515,7 @@
       await S.updatePage(rec.id, r => { r.thumb = bytes; r.thumbKey = key; });
       const u = URL.createObjectURL(blob);
       urls.push(u);
-      img.src = u;
+      for (const img of images()) img.src = u;
     }
   }
 
@@ -557,12 +563,13 @@
     closePanel();
     closeEraser();
     closeTapMenu();
+    B.close();
     X.end();
     if (cur) { if (Elab.pair.busy()) Elab.pair.cancel(); await P.close(); peersChanged([]); }
     const left = !!cur && cur.clock > 0;   // close() saved the clock: anything drawn there?
     if (want) {
       const rec = await S.getPage(want);
-      if (rec) {
+      if (rec && !rec.binned) {
         const grow = !cur ? zoomInStart(rec) : null;   // from Home: the card grows into the page
         try {
           await P.open(rec, client);
@@ -575,6 +582,7 @@
         return;
       }
       history.replaceState(null, '', '#/');
+      if (rec) toast('That page is in the bin.');
     }
     document.body.classList.add('at-home');
     document.title = 'Elaboramus';
@@ -833,6 +841,7 @@
     });
 
     // Home
+    B.init({ render: renderHome, toast, calm });
     tap($('new'), newPage);
     tap($('import'), () => $('import-file').click());
     $('import-file').addEventListener('change', async e => {
@@ -876,7 +885,14 @@
       else if (msg.type === 'pts') P.remotePoints(msg);
       else if (msg.type === 'cancel') P.remoteCancel(msg);
       else if (msg.type === 'kv') loadSettings();
-      else if (msg.type === 'page') { P.reloadRecord(msg.id); scheduleHome(); }
+      else if (msg.type === 'page') {
+        P.reloadRecord(msg.id).then(r => {
+          const cur = P.current();
+          if (!r || !r.binned || !cur || cur.id !== r.id) return;
+          return P.close().then(() => { location.hash = '#/'; toast('This page was moved to the bin in another tab.'); });
+        });
+        scheduleHome();
+      }
       else if (msg.type === 'deleted') {
         const cur = P.current();
         if (cur && cur.id === msg.id) { P.close().then(() => { location.hash = '#/'; toast('This page was deleted in another tab.'); }); }

@@ -494,11 +494,12 @@
     ui().refresh();
   }
 
-  // Another tab changed this page's record (a rename, say).
+  // Another tab changed this page's record (a rename, say). Resolves to the record.
   async function reloadRecord(id) {
     if (!rec || rec.id !== id) return;
     const r = await S.getPage(id);
     if (r && rec && rec.id === id) { rec.name = r.name; ui().refresh(); }
+    return r;
   }
 
   window.Elab.page = {

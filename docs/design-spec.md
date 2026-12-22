@@ -11,7 +11,7 @@ The name is Latin for "we work it out".
 **Design rules**
 
 1. **The ink is the only colour.** Everything around the drawing is greyscale: toolbars, panels, selection, status, avatars. Selected and "on" states are shown by lightness alone (brighter white in dark mode, near-black in light mode), never by a hue.
-2. **Red is the one exception**, used only for destructive actions: Delete selection, Delete page, Leave session.
+2. **Red is the one exception**, used only for destructive actions: Delete selection, Delete page, Empty bin, Leave session.
 3. **Nothing distracts from the drawing.** No notification badges or counts; status is a quiet grey dot. The page background is a flat colour with no ruling, grid or dots.
 4. **Fewer buttons.** The drawing toolbar has three buttons. Settings sit behind a second tap on the thing already selected ("tap to choose, tap again to adjust").
 5. **Follow the system.** Light and dark follow the device setting. Native controls are used where Safari offers them: the iOS colour picker, switches, sliders.
@@ -81,6 +81,14 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 - Draw together (the card with the 6-digit code, its QR code and Copy link; it closes when someone joins) and Scan a code. The design board's invite QR inside the menu became this card (milestone 7)
 - Select, Paste, Add space
 - Rename, Export… (PNG, PDF, JSON), Delete page (red, with a confirmation), Leave session (red, with a confirmation; shown while the page is shared)
+
+**The bin** (`js/bin.js`) stands in Home's bottom-right corner, a plain grey can.
+
+- **In:** carry a page over it and let go. Nothing is asked, because nothing is lost yet. A mouse picks a card up as it moves; a finger or Pencil rests on it for 0.3 s or swipes sideways (up and down scrolls). Over the bin the page shrinks around the finger. On a keyboard, Delete on a focused card.
+- **Inside:** the last three pages stick out of the top. Pressing the bin opens a panel above it, newest first; pressing a page puts it back.
+- **Gone:** Empty bin… turns into the question in the same place ("All 3, gone for good?", Keep / Empty bin). It never empties itself.
+- A page in the bin doesn't open from a link. Joining or importing it takes it out. Another tab that has it open returns to Home.
+- Delete page in the page menu still deletes at once, after its confirmation.
 
 Home also has **Import**, next to New page, for `.elaboramus.json` files. The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z, or the system undo workaround; clearing is Select all + Delete (milestone 4).
 

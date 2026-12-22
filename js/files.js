@@ -134,6 +134,7 @@
       : { ...d.page, view: null };
     rec.clock = Math.max(rec.clock || 0, d.page.clock, M.maxT(sh));
     delete rec.thumb; delete rec.thumbKey;
+    delete rec.binned;                 // importing a page that is in the bin takes it out
     await S.savePage(rec, [...sh.strokes.values()], [...sh.gone.entries()]);
     const ops = ch.ops.filter(o => o.k === 'put' || o.k === 'tomb').map(o => (o.k === 'put' ? { k: 'put', s: M.clean(o.s) } : o));
     if (ops.length) S.announce({ type: 'ops', page: rec.id, ops });

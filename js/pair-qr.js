@@ -420,7 +420,9 @@
   }
 
   async function openInvite(m, g) {
-    if (!(await S.getPage(m.p))) {
+    const had = await S.getPage(m.p);
+    if (had && had.binned) await S.updatePage(m.p, r => { delete r.binned; });   // joining takes it out of the bin
+    if (!had) {
       const now = Date.now();
       const name = typeof m.n === 'string' && m.n.trim() ? m.n.trim().slice(0, 200) : 'Shared page';
       await S.putPage({ id: m.p, name, created: now, edited: now, clock: 0, view: null });
@@ -456,6 +458,8 @@
       // Named once the first device says hello.
       const now = Date.now();
       await S.putPage({ id: o.p, name: 'Shared page', created: now, edited: now, clock: 0, view: null, joined: true });
+    } else if (had.binned) {
+      await S.updatePage(o.p, r => { delete r.binned; });   // joining takes it out of the bin
     }
     await ui().goToPage(o.p);
     if (g !== gen) return;

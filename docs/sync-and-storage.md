@@ -69,7 +69,7 @@ A page is a set of strokes plus a set of tombstones. A stroke has five fields an
 - **Monoline needs no field.** A pen with pressure off records 0.5 for every point. The drawn width at a point is `w × (0.3 + 1.4 × pressure)`, as in Paper today.
 - **Tombstones.** An erased stroke leaves `id → t` in the page's tombstones, so a stroke erased on one device while devices were apart doesn't come back from another.
 - **Last writer wins per stroke.** `erase`, `restore`, `move` and `recolor` carry a new `t`. A device applies one only if its `t` is newer than what it holds for that stroke. Ties: an erase beats a stroke with the same `t`, and of two different versions with the same `t` (two devices edited the stroke at once with equal clocks) the one whose content sorts higher wins, so every device keeps the same one.
-- **Page record.** `id` (random, 10 base36 characters), `name`, `created`, `edited`, `secret` (once shared), `left` (this device left the session), `clock` (highest `t` seen).
+- **Page record.** `id` (random, 10 base36 characters), `name`, `created`, `edited`, `secret` (once shared), `left` (this device left the session), `binned` (when it was put in the bin on Home; absent otherwise, never synced or exported), `clock` (highest `t` seen).
 
 ## Messages and merge
 
