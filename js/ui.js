@@ -460,6 +460,13 @@
     const grid = $('grid');
     const frag = document.createDocumentFragment();
     const stale = [];
+    // New page comes first, where the newest page will be.
+    const nb = document.createElement('button');
+    nb.type = 'button';
+    nb.className = 'card card-new';
+    nb.innerHTML = '<span class="thumb"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="card-text"><span class="name">New page</span></span>';
+    nb.addEventListener('click', newPage);
+    frag.append(nb);
     for (const rec of pages) {
       const a = document.createElement('a');
       a.className = 'card';
@@ -489,12 +496,6 @@
       a.append(th, text);
       frag.append(a);
     }
-    const nb = document.createElement('button');
-    nb.type = 'button';
-    nb.className = 'card card-new';
-    nb.innerHTML = '<span class="thumb"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="card-text"><span class="name">New page</span></span>';
-    nb.addEventListener('click', newPage);
-    frag.append(nb);
     grid.replaceChildren(frag);
     B.draw(binned);
     for (const rec of binned) if (!(rec.thumb instanceof ArrayBuffer) || rec.thumbKey !== thumbKeyFor(rec)) stale.push([rec, () => B.images(rec.id)]);
@@ -519,11 +520,18 @@
     }
   }
 
+  let fresh = null;                    // the page being made, until it is open: it grows out of the New page card
   async function newPage() {
+    if (fresh) return;                 // a second tap while the first page opens
     const now = Date.now();
     const rec = { id: M.newPageId(), name: 'Untitled', created: now, edited: now, clock: 0, view: null };
-    await S.putPage(rec);
-    location.hash = '#/page/' + rec.id;
+    fresh = rec.id;
+    try {
+      await S.putPage(rec);
+      await goToPage(rec.id);
+    } finally {
+      fresh = null;
+    }
   }
 
   // ---------- routing ----------
@@ -609,9 +617,10 @@
     document.body.append(box);
     return box;
   };
-  // A page's card thumbnail and its rect, when the card is on screen.
+  // A page's card thumbnail and its rect, when the card is on screen. A page
+  // just made has no card yet: the New page card stands in.
   function cardThumb(id) {
-    const card = [...$('grid').querySelectorAll('a.card')].find(a => a.getAttribute('href') === '#/page/' + id);
+    const card = [...$('grid').querySelectorAll('a.card')].find(a => a.getAttribute('href') === '#/page/' + id) || (id === fresh && $('grid').querySelector('.card-new'));
     const th = card && card.querySelector('.thumb');
     const r = th && th.getBoundingClientRect();
     return r && r.width && r.bottom > 0 && r.top < innerHeight ? { th, r } : null;
@@ -657,8 +666,10 @@
     const box = zoomBox(x, w, H);
     const img = c.th.querySelector('img');
     if (img && img.src) { const i = document.createElement('img'); i.alt = ''; i.src = img.src; box.append(i); }
+    if (rec.id === fresh) box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 });   // over the dashed card
     const anim = box.animate([onCard(c.r, x, w), { transform: 'none', height: H + 'px', borderRadius: '0px' }],
       { duration: ZOOM_MS, easing: EASE, fill: 'forwards' });
+    document.body.classList.add('zooming');
     const dim = $('home').animate([{ opacity: 1 }, { opacity: 0.4 }], { duration: ZOOM_MS, easing: EASE, fill: 'forwards' });
     return { box, anim, dim, x };
   }
@@ -676,6 +687,7 @@
   }
   async function zoomInEnd({ box, anim, dim }) {
     await anim.finished.catch(() => {});
+    document.body.classList.remove('zooming');
     dim.cancel();
     fadeAway(box);
   }
@@ -842,7 +854,6 @@
 
     // Home
     B.init({ render: renderHome, toast, calm });
-    tap($('new'), newPage);
     tap($('import'), () => $('import-file').click());
     $('import-file').addEventListener('change', async e => {
       const file = e.target.files && e.target.files[0];

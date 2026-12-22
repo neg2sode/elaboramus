@@ -1,6 +1,6 @@
 # Elaboramus: product and design spec
 
-Dec 4, 2026 · updated Dec 7, 2026
+Dec 4, 2026 · updated Dec 22, 2026
 
 ## What it is and the rules
 
@@ -36,6 +36,8 @@ These are the exact values used on the design canvas. Light and dark follow `pre
 | `avatar` | `#e5e5ea` | `#3a3a3c` | People circles, partner name tag |
 | `danger` | `#c0392b` | `#ff7a6b` | Destructive actions only |
 
+The bin's can has its own greys (`--can-top`, `--can-bottom`, `--can-rim`, `--can-in`, `--can-in2`, `--can-shade` in `css/app.css`), lighter in light mode.
+
 **Type:** the system font (`-apple-system, system-ui, sans-serif`). Sizes: app title 28/650, panel title 17/650, body 14–15, labels 13, captions 12. No other fonts.
 
 **Shape:** toolbar radius 16, buttons 44 × 44 with radius 12, menus radius 18, pen panel radius 28, cards radius 14. One soft shadow for floating surfaces: `0 12px 40px rgba(0,0,0,.14)`; toolbar `0 2px 12px rgba(0,0,0,.06)`.
@@ -48,7 +50,7 @@ Each screen has a matching board in `design/` (one HTML file each; read the mark
 
 | Screen | Board | What it holds |
 | --- | --- | --- |
-| Home | `Main.dc.html`, `HomeDark.dc.html` | Title, page count, Join and New page buttons; a 4-column grid of page cards (thumbnail, name, last edited, a Live tag with a grey dot when people are connected); a dashed New page card |
+| Home | `Main.dc.html`, `HomeDark.dc.html` | Title, page count, Join and Import buttons; a 4-column grid that starts with a dashed New page card, then page cards, newest first (thumbnail, name, last edited; the board's Live tag is not built), and the bin in the bottom-right corner |
 | Page | `Page.dc.html` | The drawing, edge to edge, and one floating toolbar at the top right |
 | Pen panel | `PageDark.dc.html` | Opens under the toolbar on a second tap of the pen |
 | Page menu | `PageShare.dc.html` | Opens from the first toolbar button |
@@ -71,7 +73,7 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 - **Width and pressure:** four width presets (fine, medium, bold, broad). Tap the selected preset again for a slider to fine-tune. A Pressure switch below.
 - **Colours:** a 3 × 2 grid of colour slots. The selected slot has a ring and a small pencil badge.
 - **Pens:** always 3, drawn as pen shapes (a pointed nib when pressure is on, a flat tip when off); the selected one is raised.
-- **Footer:** "Draw with: Finger | Apple Pencil only", followed by the current mode's scrolling ("Two fingers scroll" / "One finger scrolls"; kept by the owner, Dec 7, 2026, because it states the mode rather than instructing). Otherwise no standing hint text anywhere: controls explain themselves, and any hint is one-time or a short toast.
+- **Footer:** "Draw with: Finger | Apple Pencil only", followed by the current mode's scrolling ("Two fingers scroll" / "One finger scrolls"; kept by the owner, Dec 7, 2026, because it states the mode rather than instructing). Standing hint text is kept rare: controls explain themselves, and most hints are one-time or a short toast. This is a preference, not a rule (owner, Dec 22, 2026); the bin keeps a short one.
 
 **Page menu:**
 
@@ -82,15 +84,22 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 - Select, Paste, Add space
 - Rename, Export… (PNG, PDF, JSON), Delete page (red, with a confirmation), Leave session (red, with a confirmation; shown while the page is shared)
 
+The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z, or the system undo workaround; clearing is Select all + Delete (milestone 4).
+
+**Home** (finished for this round, Dec 22, 2026). The design boards show an earlier version: they have a New page button at the top right and no bin.
+
+- **Header:** the title, the page count (pages in the bin don't count), Join and Import (`.elaboramus.json` files).
+- **Grid:** 4 columns, 3 below 1000 px, 2 below 720 px. The dashed New page card is always first, then the pages, last edited first. It is the only New page button.
+- **Thumbnails** show the view the page was left at, not the top of the page.
+- **Zooming.** Opening a page, its card's thumbnail grows to where the page will show and sharpens on the way; a new page grows out of the New page card. Home stays behind, dimmed, until the zoom ends (0.42 s); the page already takes ink meanwhile. Leaving a page, a still of it shrinks into its card. No zooms with Reduce Motion.
+
 **The bin** (`js/bin.js`) stands in Home's bottom-right corner, a plain grey can.
 
 - **In:** carry a page over it and let go. Nothing is asked, because nothing is lost yet. A mouse picks a card up as it moves; a finger or Pencil rests on it for 0.3 s or swipes sideways (up and down scrolls). Over the bin the page shrinks around the finger. On a keyboard, Delete on a focused card.
-- **Inside:** the last three pages stick out of the top. Pressing the bin opens a panel above it, newest first; pressing a page puts it back. With a mouse, a round return arrow floats over the page under the pointer (or the one with keyboard focus); on touch there is no arrow.
+- **Inside:** the last three pages stick out of the top. Pressing the bin opens a panel above it, newest first; pressing a page puts it back. With a mouse, a round return arrow floats over the page under the pointer (or the one with keyboard focus); on touch there is no arrow. Beside the title, in small grey text: "Tap one to put it back" ("Click one…" with a mouse).
 - **Gone:** Empty bin… turns into the question in the same place ("All 3, gone for good?", Keep / Empty bin). It never empties itself.
 - A page in the bin doesn't open from a link. Joining or importing it takes it out. Another tab that has it open returns to Home.
 - Delete page in the page menu still deletes at once, after its confirmation.
-
-Home also has **Import**, next to New page, for `.elaboramus.json` files. The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z, or the system undo workaround; clearing is Select all + Delete (milestone 4).
 
 **Partner presence:** while someone draws, a small grey name tag (`raised` background, `sub` text) follows their pen tip and fades about 1 s after they lift it.
 
@@ -155,6 +164,6 @@ Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"to
 | Mac or PC browser | Mouse or trackpad draws; keyboard shortcuts; panels as on iPad |
 | Home Screen app | Full screen, no tabs, opens offline. In iPad and iPhone Safari, a one-time toast suggests adding it, the first time someone returns to Home from a page with ink, because Safari may clear site storage after 7 days without a visit otherwise |
 
-**Accessibility.** Every control is a real `button`, `a`, `input` or `label`, and icon-only buttons have an `aria-label` ("Page menu, 2 people drawing", "Pen. Tap again for pen settings"). Text meets 4.5:1 contrast. Selected states also set `aria-pressed`, `aria-checked` or `aria-expanded`. Arrow keys (and Home / End) move within radio groups and menus; a panel or menu opened from the keyboard takes focus, and Escape closes it and gives focus back to its button. Focus outlines show on every control. Reduced motion turns off transitions. The canvas is labelled with the page name.
+**Accessibility.** Every control is a real `button`, `a`, `input` or `label`, and icon-only buttons have an `aria-label` ("Page menu, 2 people drawing", "Pen. Tap again for pen settings"). Text meets 4.5:1 contrast. Selected states also set `aria-pressed`, `aria-checked` or `aria-expanded`. Arrow keys (and Home / End) move within radio groups and menus; a panel or menu opened from the keyboard takes focus, and Escape closes it and gives focus back to its button. On Home, Delete on a focused page card puts it in the bin and focus moves to the next card; Escape drops a page being carried, steps back from the Empty bin question (which starts on Keep), then closes the bin. Focus outlines show on every control. Reduced motion turns off transitions. The canvas is labelled with the page name.
 
 **Copy.** Plain and short, in sentence case: "Draw together", "Scan to join this page", "Couldn't connect. Use the same Wi-Fi, or a phone hotspot.", "To keep your pages safe and open them offline, add Elaboramus to your Home Screen from the Share menu.

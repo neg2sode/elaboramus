@@ -1,6 +1,6 @@
 # Elaboramus: sync, pairing and storage
 
-Dec 4, 2026 · updated Dec 7, 2026
+Dec 4, 2026 · updated Dec 22, 2026
 
 ## Overview
 
@@ -132,7 +132,8 @@ Database name `elaboramus`, version 1. `localStorage` holds only `elab.client`.
 - **What a stroke keeps.** Its points are smoothed before they are kept (see the design spec, How drawing feels) and rounded when the pen lifts, so live and saved copies on every device hold the same numbers. The predicted tip is never saved or sent.
 - **When it saves.** Each finished stroke is one `put`; an erase is a `delete` plus a tombstone; the writes from one animation frame share one transaction. Page records (edited time, scroll) are saved about 1 s after a change. A stroke still being drawn is not saved until the pen lifts.
 - **Opening a page** reads only its strokes (`getAll` on the key range `[pageId]` to `[pageId, '￿']`). Home reads only `pages`.
-- **Several tabs.** Each page has an address, `#/page/<id>`. Tabs announce every operation on a `BroadcastChannel('elaboramus')`. A tab showing the same page draws it; every tab refreshes its page list. Each tab writes only its own operations, and writing the same stroke twice is harmless.
+- **The bin.** Putting a page in the bin only sets `binned` on its record; its strokes stay, and putting it back removes the field. Emptying deletes each page with its strokes, tombstones and undo history, in one transaction that first checks the page is still in the bin (another tab may have put it back). It is per device: other people keep their copy, and joining the page again or importing it takes it out.
+- **Several tabs.** Each page has an address, `#/page/<id>`. Tabs announce every operation on a `BroadcastChannel('elaboramus')`. A tab showing the same page draws it; every tab refreshes its page list, and a tab showing a page that was deleted or put in the bin returns to Home. Each tab writes only its own operations, and writing the same stroke twice is harmless.
 - **Joining from a code.** An invitation for a page not on this device creates an empty page with that id, name and secret, then joins and merges. The page keeps the same id on every device, so later reconnects merge instead of duplicating.
 - **Keeping data.** Call `navigator.storage.persist()` on first save, and suggest adding to the Home Screen once (Safari may clear a site's storage after 7 days without a visit otherwise).
 - **Offline.** A service worker (`sw.js`) keeps a copy of the app: the page from the network first (the cached copy when offline), deployed scripts (`?v=<sha>`) from the copy first. Each deploy is a new copy, and old ones are dropped. It handles only the site's own files, never the relay.

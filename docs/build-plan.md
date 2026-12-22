@@ -1,6 +1,6 @@
 # Elaboramus: build plan
 
-Dec 4, 2026 · updated Dec 7, 2026
+Dec 4, 2026 · updated Dec 22, 2026
 
 ## How to use these docs
 
@@ -36,7 +36,7 @@ One page, split into scripts by job. Each script attaches one object to `window`
 | `js/select.js` | Lasso, moving a selection, Add space, the clipboard, and Copy, Duplicate, Colour, Delete, Paste, Select all |
 | `js/files.js` | Export (PNG, PDF with one image per A4 page, `.elaboramus.json`) and Import; the PDF writer runs in Node for tests |
 | `js/input.js` | Pointer and touch handling: finger vs Pencil modes, gestures, palm rejection, pan and pinch once per frame, tip prediction, eraser, lasso, keyboard shortcuts |
-| `js/ui.js` | Home grid, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#<6-digit code>`, `#<pairing digits>`) |
+| `js/ui.js` | Home grid, zooming between Home and a page, toolbar, pen panel, page menu, menus, toasts, routing (`#/page/<id>`, `#<6-digit code>`, `#<pairing digits>`) |
 | `js/peers.js` | The sync protocol over any transport (`send`, `buffered`, `close`): messages, `peers`, merge, live strokes, fragments, backpressure, hub forwarding; also the in-memory test pipe. Runs in Node. WebRTC links (milestone 6) are transports for it |
 | `js/relay.js` | The swappable relay client (ntfy.sh): `open`, `publish`, `post`, `close`; short codes (PBKDF2), page secrets (HKDF), AES-GCM via Web Crypto |
 | `js/mesh.js` | Meeting on a shared page's relay channel: everyone linked to everyone, the 4-device limit, reconnecting with backoff, one tab per device, Screen Wake Lock. The decisions run in Node for tests |
@@ -76,7 +76,7 @@ Build alone-on-one-device first, then sync without a network, then real connecti
 Elaboramus is useful as it is (owner, Dec 7, 2026). Improvements now come in two rounds:
 
 1. **Core drawing** (Dec 7, 2026, done and tested by the owner on iPad): lower latency (immediate tip, prediction), Pencil lines without bumps or kinks (input smoothing), finer curves, smooth pinch (once per frame, dead zones, Safari's own pinch ignored), faster scrolling (shifting drawn pixels), palm rejection near the Pencil, and a clipboard that works across pages, tabs and reloads. Details in `design-spec.md`, How drawing feels.
-2. **UI** (next). Ideas so far: several pages open as tabs inside Elaboramus instead of Safari tabs. The iPhone layout (milestone 8) waits for this round.
+2. **UI** (under way). **Home is done** (Dec 22, 2026): the bin (`js/bin.js`), one New page card, first in the grid, thumbnails of the view a page was left at, and zooming between Home and a page; see `design-spec.md`, Home and The bin. Still open: whether Delete page in the page menu should use the bin too (the owner said to leave the page menu for now). Ideas so far: several pages open as tabs inside Elaboramus instead of Safari tabs. The iPhone layout (milestone 8) waits for this round.
 
 ## Tests and on-device checks
 
@@ -109,6 +109,7 @@ Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and
 - [ ] Desktop: every toolbar button, panel and menu works with Tab, arrow keys, Enter and Escape
 - [ ] Apple Pencil lines are as smooth as finger lines, and the tip keeps up without overshooting turns
 - [ ] Pinching and scrolling stay under the fingers, with a palm resting and right after writing
+- [ ] The bin on an iPad: rest a finger or the Pencil on a page, drag it in, put it back; scrolling Home never picks a page up
 - [ ] Copy in one Safari tab, paste in another (and after a reload)
 
 ## Deploy
@@ -120,7 +121,7 @@ GitHub Pages serves the site over HTTPS, which the camera, Web Crypto, wake lock
 3. It copies `index.html`, `css/`, `js/`, `vendor/`, `icons/`, `manifest.webmanifest` and a `.nojekyll` file into `_site`, adding a `?v=<commit sha>` version to every script and stylesheet link so iPads don't keep stale copies, and copies `sw.js` with its `VERSION` set to the commit sha (a new sha means a new offline copy, and the old one is dropped).
 4. It publishes with `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3` and `actions/deploy-pages@v4`.
 
-Locally, any static server works (`npx serve` or `python3 -m http.server`). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
+Locally, any static server works: `python3 -m http.server 8000` in the repo, then `http://localhost:8000`. No build step; reload after a change. Pages are kept per address, so the ones on the Pages site don't show there (Export and Import carry them over). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
 
 ## Decisions and questions
 

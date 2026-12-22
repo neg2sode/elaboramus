@@ -75,6 +75,7 @@
       return b;
     }));
     $('bin-none').hidden = n > 0;
+    $('bin-hint').hidden = !n;
     $('bin').setAttribute('aria-label', n ? 'Bin, ' + n + (n === 1 ? ' page' : ' pages') : 'Bin, empty');
     unsure();                          // the question was about what was inside before
   }
@@ -143,6 +144,7 @@
   // ---------- the window ----------
   function open() {
     unsure();
+    $('bin-hint').textContent = (matchMedia('(hover: hover) and (pointer: fine)').matches ? 'Click' : 'Tap') + ' one to put it back';
     $('bin-pop').hidden = false;
     $('bin-wrap').classList.add('open');
     $('bin').setAttribute('aria-expanded', 'true');
