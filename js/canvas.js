@@ -655,6 +655,13 @@
   const thumbKey = (clock, view) => (dark ? 'd' : 'l') + ':' + (clock || 0) +
     (view ? ':' + [view.x, view.y, view.zoom].map(n => Math.round((n || 0) * 10) / 10).join(',') : '');
 
+  // Where a saved view puts the visible page in this window (CSS px): its
+  // left edge and width.
+  function viewBox(v) {
+    const pw = Math.min(W, MAX_CSS_W) * clampZoom(v && v.zoom);
+    return pw > W + 0.5 ? { x: 0, w: W } : { x: (W - pw) / 2, w: pw };
+  }
+
   // A still of the window as the page shows it now, for the zoom out to Home,
   // and where the visible part of the page sits in it (CSS px).
   function snapshot() {
@@ -675,7 +682,7 @@
     setList, appended, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
     setEraser(e) { eraser = e; invalidate(); },
     onRender: fn => renderHooks.push(fn),
-    renderRegion, inkBottom, thumbnail, thumbKey, snapshot,
+    renderRegion, inkBottom, thumbnail, thumbKey, snapshot, viewBox,
     isDark: () => dark,
     pageColor: () => pageColor,
     scale: () => s,

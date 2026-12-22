@@ -99,11 +99,13 @@ html, body {
   background: var(--sunken); color: var(--text); touch-action: pan-y; overscroll-behavior: contain;
 }
 body:not(.at-home) #home { display: none; }
-/* Leaving a page: its still shrinks into its card (ui.js). */
-.zoom-out {
+/* Between Home and a page: a still of the page shrinks into its card, or the
+   card's thumbnail grows into the page (ui.js). */
+.zoom {
   position: fixed; top: 0; z-index: 10; overflow: hidden; pointer-events: none;
   transform-origin: 0 0; will-change: transform; background: var(--page);
 }
+.zoom img { display: block; width: 100%; }
 body.at-home #c, body.at-home #live-ink, body.at-home #scroller, body.at-home #bar, body.at-home #menu, body.at-home #panel-wrap,
 body.at-home .pill-menu, body.at-home #tap-ring { display: none; }
 

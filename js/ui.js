@@ -563,9 +563,14 @@
     if (want) {
       const rec = await S.getPage(want);
       if (rec) {
-        await P.open(rec, client);
-        S.kvSet('lastPage', want);
-        showPage();
+        const grow = !cur ? zoomInStart(rec) : null;   // from Home: the card grows into the page
+        try {
+          await P.open(rec, client);
+          S.kvSet('lastPage', want);
+          showPage();
+        } finally {
+          if (grow) zoomInEnd(grow);
+        }
         return;
       }
       history.replaceState(null, '', '#/');
@@ -577,44 +582,80 @@
     if (left) maybeInstallHint();
   }
 
-  // ---------- zoom out to Home ----------
+  // ---------- zooming between Home and a page ----------
   // Leaving a page for Home, a still of the page shrinks into the page's card,
   // whose thumbnail shows the same view (canvas.js), then hands over to it.
-  function zoomOutStart() {
-    if (!Element.prototype.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
-    const snap = C.snapshot();
+  // Opening a page from Home, the card's thumbnail grows to where the page
+  // will show, and the page takes over. None with Reduce Motion.
+  const ZOOM_MS = 420, EASE = 'cubic-bezier(.2, .8, .2, 1)';
+  const calm = () => !Element.prototype.animate || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const zoomBox = (x, w, h) => {
     const box = document.createElement('div');
-    box.className = 'zoom-out';
+    box.className = 'zoom';
     box.setAttribute('aria-hidden', 'true');
-    box.style.left = snap.x + 'px';
-    box.style.width = snap.w + 'px';
-    box.style.height = snap.H + 'px';
+    box.style.left = x + 'px';
+    box.style.width = w + 'px';
+    box.style.height = h + 'px';
+    document.body.append(box);
+    return box;
+  };
+  // A page's card thumbnail and its rect, when the card is on screen.
+  function cardThumb(id) {
+    const card = [...$('grid').querySelectorAll('a.card')].find(a => a.getAttribute('href') === '#/page/' + id);
+    const th = card && card.querySelector('.thumb');
+    const r = th && th.getBoundingClientRect();
+    return r && r.width && r.bottom > 0 && r.top < innerHeight ? { th, r } : null;
+  }
+  // Keyframe for a box of width w (at left x, top 0) shrunk onto the card rect r.
+  const onCard = (r, x, w) => {
+    const k = r.width / w;
+    return { transform: 'translate(' + (r.left - x) + 'px,' + r.top + 'px) scale(' + k + ')',
+      height: r.height / k + 'px', borderRadius: 14 / k + 'px' };
+  };
+  const fadeAway = box => box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, fill: 'forwards' }).finished
+    .catch(() => {}).then(() => box.remove());
+
+  function zoomOutStart() {
+    if (calm()) return null;
+    const snap = C.snapshot();
+    const box = zoomBox(snap.x, snap.w, snap.H);
     snap.canvas.style.left = -snap.x + 'px';
     box.append(snap.canvas);
-    document.body.append(box);
     return { box, snap };
   }
   async function zoomOutEnd({ box, snap }, id) {
-    const done = () => box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, fill: 'forwards' }).finished
-      .catch(() => {}).then(() => box.remove());
     try {
-      const card = [...$('grid').querySelectorAll('a.card')].find(a => a.getAttribute('href') === '#/page/' + id);
-      const th = card && card.querySelector('.thumb');
-      const r = th && th.getBoundingClientRect();
-      if (!r || !r.width || r.bottom < 0 || r.top > innerHeight) { done(); return; }
-      const k = r.width / snap.w, dur = 420, easing = 'cubic-bezier(.2, .8, .2, 1)';
-      const a = box.animate([
-        { transform: 'none', height: snap.H + 'px', borderRadius: '0px' },
-        { transform: 'translate(' + (r.left - snap.x) + 'px,' + r.top + 'px) scale(' + k + ')',
-          height: r.height / k + 'px', borderRadius: 14 / k + 'px' },
-      ], { duration: dur, easing, fill: 'forwards' });
-      $('home').animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: dur, easing });
-      await a.finished;
-      // The card's own image takes over once it can show.
-      const img = th.querySelector('img');
-      if (img && img.src) await Promise.race([img.decode().catch(() => {}), new Promise(res => setTimeout(res, 300))]);
+      const c = cardThumb(id);
+      if (c) {
+        const a = box.animate([{ transform: 'none', height: snap.H + 'px', borderRadius: '0px' }, onCard(c.r, snap.x, snap.w)],
+          { duration: ZOOM_MS, easing: EASE, fill: 'forwards' });
+        $('home').animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: ZOOM_MS, easing: EASE });
+        await a.finished;
+        // The card's own image takes over once it can show.
+        const img = c.th.querySelector('img');
+        if (img && img.src) await Promise.race([img.decode().catch(() => {}), new Promise(res => setTimeout(res, 300))]);
+      }
     } catch (e) { /* fall through: never leave the still on screen */ }
-    done();
+    fadeAway(box);
+  }
+
+  function zoomInStart(rec) {
+    if (calm() || !atHome()) return null;
+    const c = cardThumb(rec.id);
+    if (!c) return null;
+    const { x, w } = C.viewBox(rec.view), H = innerHeight;
+    const box = zoomBox(x, w, H);
+    const img = c.th.querySelector('img');
+    if (img && img.src) { const i = document.createElement('img'); i.alt = ''; i.src = img.src; box.append(i); }
+    const anim = box.animate([onCard(c.r, x, w), { transform: 'none', height: H + 'px', borderRadius: '0px' }],
+      { duration: ZOOM_MS, easing: EASE, fill: 'forwards' });
+    const dim = $('home').animate([{ opacity: 1 }, { opacity: 0.4 }], { duration: ZOOM_MS, easing: EASE, fill: 'forwards' });
+    return { box, anim, dim };
+  }
+  async function zoomInEnd({ box, anim, dim }) {
+    await anim.finished.catch(() => {});
+    dim.cancel();
+    fadeAway(box);
   }
 
   function showPage() {
