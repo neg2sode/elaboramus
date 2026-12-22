@@ -1,7 +1,7 @@
-// Draws the app icons into icons/: a handwritten ß, one pen stroke, on the
-// light page colour. The stroke is light at the top and swells in the lower
-// bowl, where a pen pressing harder would put the weight. The 32 px tab icon
-// draws it bolder so it holds at 16 px. Run: node tools/icons.js
+// Draws the app icons into icons/: a handwritten ß, one even pen stroke with a
+// touch of pressure at the foot of the stem and at the end of the lower bowl,
+// on the light page colour. The 32 px tab icon draws it bolder so it holds at
+// 16 px. Run: node tools/icons.js
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -13,7 +13,7 @@ const INK = [0x1d, 0x1d, 0x1f];
 // The ß as five cubic Béziers in 0–100 units: up the stem, over the top,
 // into the waist, round the lower bowl, curling in at the bottom.
 const ESS = [
-  [[33, 86], [33, 62], [31, 32], [37, 22]],
+  [[33, 86], [33, 60], [32, 32], [37, 22]],
   [[37, 22], [43, 10], [64, 10], [66, 24]],
   [[66, 24], [68, 36], [58, 43], [49, 45]],
   [[49, 45], [65, 46], [74, 56], [72, 67]],
@@ -24,11 +24,11 @@ const bez = (a, b, c, d, t) => {
   return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
 };
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-// Radius in 0–100 units at u, 0–5 along the five pieces.
+// Radius in 0–100 units at u, 0–5 along the five pieces: an even line, a
+// little heavier where the pen sets down at the foot of the stem and through
+// the bottom of the lower bowl, thinning smoothly as it lifts.
 function radius(u) {
-  const stem = 3.4 - 0.8 * smooth(0, 1.2, u);                                // lighter as it rises
-  const bowl = 4.0 * Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 3) / 2.15)));  // the lower bowl swells
-  return (stem + bowl) * (0.75 + 0.25 * smooth(0, 0.12, u));                // the pen sets down
+  return 3.5 * (1 + 0.3 * (1 - smooth(0, 0.9, u)) + 0.4 * smooth(3.6, 4.3, u) - 0.62 * smooth(4.3, 5, u));
 }
 
 function draw(size, weight = 1) {

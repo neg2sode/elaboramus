@@ -566,6 +566,7 @@
         const grow = !cur ? zoomInStart(rec) : null;   // from Home: the card grows into the page
         try {
           await P.open(rec, client);
+          if (grow) zoomInSharpen(grow);
           S.kvSet('lastPage', want);
           showPage();
         } finally {
@@ -586,7 +587,8 @@
   // Leaving a page for Home, a still of the page shrinks into the page's card,
   // whose thumbnail shows the same view (canvas.js), then hands over to it.
   // Opening a page from Home, the card's thumbnail grows to where the page
-  // will show, and the page takes over. None with Reduce Motion.
+  // will show, sharpening to the page itself once it has loaded, and the page
+  // takes over. None with Reduce Motion.
   const ZOOM_MS = 420, EASE = 'cubic-bezier(.2, .8, .2, 1)';
   const calm = () => !Element.prototype.animate || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const zoomBox = (x, w, h) => {
@@ -650,7 +652,19 @@
     const anim = box.animate([onCard(c.r, x, w), { transform: 'none', height: H + 'px', borderRadius: '0px' }],
       { duration: ZOOM_MS, easing: EASE, fill: 'forwards' });
     const dim = $('home').animate([{ opacity: 1 }, { opacity: 0.4 }], { duration: ZOOM_MS, easing: EASE, fill: 'forwards' });
-    return { box, anim, dim };
+    return { box, anim, dim, x };
+  }
+  // Once the page has opened, the thumbnail (drawn small, so soft when grown)
+  // gives way mid-zoom to a full-resolution still of the page.
+  function zoomInSharpen({ box, x }) {
+    try {
+      C.render();
+      const snap = C.snapshot();
+      snap.canvas.style.left = -x + 'px';
+      box.prepend(snap.canvas);
+      const img = box.querySelector('img');
+      if (img) img.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
+    } catch (e) { /* the thumbnail stays */ }
   }
   async function zoomInEnd({ box, anim, dim }) {
     await anim.finished.catch(() => {});
