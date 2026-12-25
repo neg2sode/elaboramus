@@ -76,7 +76,7 @@ Build alone-on-one-device first, then sync without a network, then real connecti
 Elaboramus is useful as it is (owner, Dec 7, 2026). Improvements now come in two rounds:
 
 1. **Core drawing** (Dec 7, 2026, done and tested by the owner on iPad): lower latency (immediate tip, prediction), Pencil lines without bumps or kinks (input smoothing), finer curves, smooth pinch (once per frame, dead zones, Safari's own pinch ignored), faster scrolling (shifting drawn pixels), palm rejection near the Pencil, and a clipboard that works across pages, tabs and reloads. Details in `design-spec.md`, How drawing feels.
-2. **UI** (under way). **Home is done** (Dec 22, 2026): the bin (`js/bin.js`), one New page card, first in the grid, thumbnails of the view a page was left at, and zooming between Home and a page; see `design-spec.md`, Home and The bin. Ideas so far: several pages open as tabs inside Elaboramus instead of Safari tabs. The iPhone layout (milestone 8) waits for this round.
+2. **UI** (under way). **Home is done** (Dec 22, 2026): the bin (`js/bin.js`), one New page card, first in the grid, thumbnails of the view a page was left at, and zooming between Home and a page; see `design-spec.md`, Home and The bin. **The page is done** (Dec 26, 2026): the shorter page menu with Leave and the page's QR code, optional names, holding still to select or paste, the moving selection outline, the toolbar in any corner, scribble to erase, and the loading screen that becomes Home's title. The owner tested the selection and scribble to erase on iPad. Not yet tried on real devices: the page's QR code with the real relay (it was blocked on the owner's network). Ideas so far: several pages open as tabs inside Elaboramus instead of Safari tabs. The iPhone layout (milestone 8) waits for this round.
 
 ## Tests and on-device checks
 
@@ -92,6 +92,7 @@ Run `node --test test/` before every commit. The tests cover `js/model.js` and t
 - relay messages: encrypt with one secret, fail to decrypt with another
 - the offline copy lists every file `index.html` loads, and the manifest's icons exist
 - input smoothing: a fast pen is averaged over its window, a finger is unchanged, pressure follows time however often points come, and points sharing a timestamp are spaced one sample apart
+- scribble to erase: rough zigzags and loops over a word, and what must stay ink (writing on, shading, graphs, making a line bolder, older ink)
 - the mesh over a fake relay: 2 and 4 devices link to everyone, a fifth hears the page is full, dropped and one-sided links come back, `bye` stops retries, retries stop after the last step
 
 Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and 8 done, check:
@@ -110,6 +111,8 @@ Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and
 - [ ] Apple Pencil lines are as smooth as finger lines, and the tip keeps up without overshooting turns
 - [ ] Pinching and scrolling stay under the fingers, with a palm resting and right after writing
 - [ ] The bin on an iPad: rest a finger or the Pencil on a page, drag it in, put it back; scrolling Home never picks a page up
+- [ ] The page's QR code comes into focus and a second device joins with one scan, on a network that reaches ntfy.sh
+- [ ] Small or cramped writing never sets off scribble to erase
 - [ ] Copy in one Safari tab, paste in another (and after a reload)
 
 ## Deploy
