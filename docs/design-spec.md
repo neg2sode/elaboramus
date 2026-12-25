@@ -51,7 +51,7 @@ Each screen has a matching board in `design/` (one HTML file each; read the mark
 | Screen | Board | What it holds |
 | --- | --- | --- |
 | Home | `Main.dc.html`, `HomeDark.dc.html` | Title, page count, Join and Import buttons; a 4-column grid that starts with a dashed New page card, then page cards, newest first (thumbnail, name, last edited; the board's Live tag is not built), and the bin in the bottom-right corner |
-| Page | `Page.dc.html` | The drawing, edge to edge, and one floating toolbar at the top right |
+| Page | `Page.dc.html` | The drawing, edge to edge, and one floating toolbar in a corner (the board shows it at the top right; it starts at the top left) |
 | Pen panel | `PageDark.dc.html` | Opens under the toolbar on a second tap of the pen |
 | Page menu | `PageShare.dc.html` | Opens from the first toolbar button |
 | Finger tap menu | `PageMenu.dc.html` | Apple Pencil only mode: a one-finger tap on the page |
@@ -66,6 +66,8 @@ Each screen has a matching board in `design/` (one HTML file each; read the mark
 2. **Pen.** A pen icon with a short bar in the active pen's colour. Tap to switch to the pen; tap again while it's selected to open the pen panel.
 3. **Eraser.** One tap to switch; tap again for its settings: **Stroke** (removes whole strokes it touches, the default) or **Area** (removes only the ink under it, in three sizes, with a ring showing where it erases). The Pencil's eraser end always removes whole strokes.
 
+**Where it sits.** At the top left to start with, so the other hand can switch tools for a right-handed person. Drag it by any part, or flick it, and it goes to the nearest of the four corners, remembered per device; Shift and an arrow key move it from the keyboard. The menu and panels open away from the edge.
+
 The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 2026).
 
 **Pen panel** (left to right, by how often each part is used):
@@ -79,8 +81,8 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 
 - **Leave** (back to Home): a wide button at the top, in the same type and style as Home's buttons. In user interviews people didn't find the old All pages row
 - While anyone is connected: "Drawing together · 2 of 4" and the people, a grey circle with an initial and a name per person, You first. Tap You to change the name others see (per device; the device type until then)
-- **The page's QR code**, with the 6 digits and Copy link, made as the menu opens. Until the invitation is on the relay, the loading stroke draws in its place: a code on screen always works. Sending waits 0.6 s, so opening the menu just to leave shares nothing. The menu stays open as people join, until the page is full. The code lasts 10 minutes. After Stop sharing, a Draw together button takes its place, so only a tap shares that page again. If the relay fails once, the menu shows only that button from then on (no message, no loading), until a tap on it gets through; a tap that doesn't opens the pairing fallback
-- Name this page (plain grey text; tap to type, empty it to remove the name), Export… (PNG, PDF, JSON), Stop sharing (red, with a confirmation; shown once someone has joined)
+- **The page's QR code**, with the 6 digits and Copy link, made as the menu opens. Until the invitation is on the relay, the loading stroke draws in its place: a code on screen always works. Sending waits 0.6 s, so opening the menu just to leave shares nothing. The menu stays open as people join, until the page is full. The code lasts 10 minutes. After Stop sharing, a Draw together button, a twin of Leave, takes its place, so only a tap shares that page again. If the relay fails once, the menu shows only that button from then on (no message, no loading), until a tap on it gets through; a tap that doesn't opens the pairing fallback
+- Name this page (plain grey text; tap to type, empty it to remove the name), Export… (PNG, PDF, JSON), Stop sharing (red, with a confirmation; shown while someone else is connected, or has been and would reconnect by themselves)
 
 Select, Paste and Add space are not here: they belong where you point (Fingers, below).
 
@@ -93,7 +95,7 @@ The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z
 **Home** (finished for this round, Dec 22, 2026). The design boards show an earlier version: they have a New page button at the top right and no bin.
 
 - **Title:** "Elaboramus Whiteboard" in light, "Elaboramus Blackboard" in dark, on Home and in its tab (a page's tab keeps the page's name). When the app opens on Home, the second word is written in with a marker or a chalk; when the look changes, a felt eraser wipes it off first. Just set with Reduce Motion.
-- **Loading.** Until there is something to show, the icon's stroke draws itself over and over on the right background, after a 0.3 s wait so a quick load doesn't flicker. It is an inline SVG placed before the stylesheet link in `index.html`: Safari otherwise shows blank white, in dark too, until every file has loaded.
+- **Loading.** "Elaboramus", large and faint in the middle, fills to full strength from left to right as the app's files arrive. On Home it then shrinks into its place in the title, over Home, and the second word is written. A link straight to a page has no title to go to: the name fades out, and shows only if loading takes over 0.4 s. With Reduce Motion it fills but doesn't move. `playLoad()` in the browser's console plays it again (`playLoad(20)` for a 20-second load). It is inline, with an empty 64 px SVG, and placed before the stylesheet link in `index.html`: Safari otherwise shows blank white, in dark too, until every file has loaded.
 - **Header:** the title, the page count (pages in the bin don't count), Join and Import (`.elaboramus.json` files).
 - **Grid:** 4 columns, 3 below 1000 px, 2 below 720 px. The dashed New page card is always first, then the pages, last edited first. It is the only New page button.
 - **Thumbnails** show the view the page was left at, not the top of the page.
@@ -147,7 +149,7 @@ Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"to
 - **Keyboard:** ⌘A select all, ⌘C copy, ⌘X cut, ⌘V paste, ⌘D duplicate, Delete removes the selection, Esc ends it.
 - **First Apple Pencil seen:** show a one-time prompt, "Apple Pencil detected. Use it for drawing and fingers for scrolling?" with Switch and Not now.
 - **Palm rejection:** a touch is ignored when it starts within 350 CSS px of the Pencil while the Pencil is down or hovering, or within 0.5 s after; a finger of the other hand, further away, still scrolls at once. A finger stroke that the Pencil interrupts is dropped. Safari's own pinch events are ignored whenever any finger is down, so ignored palms can't move the page either.
-- **Undo** covers only this device's own actions (see the sync doc). A first-use hint says "Tap with two fingers to undo".
+- **Undo** covers only this device's own actions (see the sync doc). A one-time hint, "Tap with two fingers to undo", shows when someone picks the eraser within 15 s of drawing.
 - **System undo workaround:** keep a hidden text field focused with `inputmode="none"`, make one invisible edit in it per drawing action so the system undo stack has entries, and handle `beforeinput` events with `inputType` `historyUndo` / `historyRedo` by cancelling them and running Elaboramus's own undo or redo. Fragile: build it last, behind a flag. (Built in milestone 3: add `?sysundo` to the address to turn it on, e.g. `https://<site>/?sysundo#/`.)
 - **Keyboard (iPad keyboard or desktop):** ⌘Z / Ctrl+Z undo, ⇧⌘Z / Ctrl+Y redo, P pen, E eraser, 1–3 pens, ⌘+ / ⌘− / ⌘0 zoom.
 - **Apple Pencil double-tap and squeeze** are not available to web pages, so they do nothing.

@@ -137,10 +137,11 @@
     await S.updatePage(rec.id, r => { r.left = true; });
     ui().refresh();
   }
-  // Has anyone ever joined? Until then there is no sharing to stop.
-  const inSession = () => !!(rec && rec.secret && !rec.left && rec.met !== false);
+  // Someone has joined: from now on the page finds them whenever it is open,
+  // until Stop sharing.
+  const reconnects = () => !!(rec && rec.secret && !rec.left && rec.met);
   function metSomeone() {
-    if (!rec || rec.met !== false) return;
+    if (!rec || rec.met) return;
     rec.met = true;
     S.updatePage(rec.id, r => { r.met = true; });
   }
@@ -524,7 +525,7 @@
     onChange(fn) { changeFns.push(fn); },
     connect: transport => (session ? session.connect(transport) : null),
     setHub: on => session && session.setHub(on),
-    share, leave, inSession, setMyName, deviceName,
+    share, leave, reconnects, setMyName, deviceName,
     peers: () => (session ? session.peers() : []),
     newId: () => M.strokeId(client, seq++),
     byIds(ids) { const out = []; for (const id of ids) { const x = sh.strokes.get(id); if (x) out.push(x); } return out; },

@@ -92,10 +92,20 @@ html, body {
 #space { width: 1px; }
 
 /* ---------- toolbar ---------- */
+/* It sits in one of the four corners (body[data-corner]: t or b, then l or r),
+   and its menu and panels open away from the edge. */
+#bar { top: calc(env(safe-area-inset-top) + 16px); }
+#menu, #panel-wrap, #eraser-panel { top: calc(env(safe-area-inset-top) + 76px); }
+#bar, #menu, #panel-wrap, #eraser-panel { left: calc(env(safe-area-inset-left) + 16px); }
+body[data-corner^=b] #bar { top: auto; bottom: calc(env(safe-area-inset-bottom) + 16px); }
+body[data-corner^=b] :is(#menu, #panel-wrap, #eraser-panel) { top: auto; bottom: calc(env(safe-area-inset-bottom) + 76px); }
+body[data-corner$=r] :is(#bar, #menu, #panel-wrap, #eraser-panel) { left: auto; right: calc(env(safe-area-inset-right) + 16px); }
+body[data-corner^=b]:not(.at-home) :is(#toast, #prompt) { bottom: calc(env(safe-area-inset-bottom) + 84px); }
+#bar.dragging { box-shadow: var(--shadow-float); cursor: grabbing; }
+#bar.dragging button { cursor: grabbing; }
 #bar {
   position: fixed; z-index: 2;
-  top: calc(env(safe-area-inset-top) + 16px); right: calc(env(safe-area-inset-right) + 16px);
-  display: flex; align-items: center; gap: 2px; padding: 4px;
+  display: flex; align-items: center; gap: 2px; padding: 4px; touch-action: none;   /* it can be dragged */
   background: var(--raised); border: 1px solid var(--line); border-radius: 16px;
   box-shadow: var(--shadow-bar);
 }
@@ -261,7 +271,6 @@ body.carrying, body.carrying * { cursor: grabbing !important; }
 /* ---------- page menu ---------- */
 #menu {
   position: fixed; z-index: 4;
-  top: calc(env(safe-area-inset-top) + 76px); right: calc(env(safe-area-inset-right) + 16px);
   width: min(320px, calc(100vw - 32px)); box-sizing: border-box; padding: 12px 16px;
   max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 92px); overflow-y: auto; overscroll-behavior: contain;
   border-radius: 18px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow-float);
@@ -275,13 +284,13 @@ body.carrying, body.carrying * { cursor: grabbing !important; }
 #menu .row:hover, #menu .row:focus-visible { background: var(--page); }
 #menu .row svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #menu .danger { color: var(--danger); }
-#menu .leave {
+#menu .wide {
   all: unset; cursor: pointer; box-sizing: border-box; height: 52px; padding: 0 16px 0 12px; border-radius: 12px; flex: none;
   display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500; background: var(--page); border: 1px solid var(--line); color: var(--text);
 }
-#menu .leave svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-#menu .leave:active { opacity: .7; }
-#menu .leave:focus-visible, #m-together:focus-visible, #invite-copy:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+#menu .wide svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#menu .wide:active { opacity: .7; }
+#menu .wide:focus-visible, #invite-copy:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 #together { display: flex; flex-direction: column; gap: 8px; }
 #together[hidden] { display: none; }
 #menu-sub { font-size: 13px; color: var(--sub); }
@@ -292,6 +301,9 @@ body.carrying, body.carrying * { cursor: grabbing !important; }
 #invite-qr { width: 184px; height: 184px; box-sizing: border-box; padding: 12px; border-radius: 20px; background: var(--qr-soft); }
 #invite-qr svg { display: block; width: 100%; height: 100%; }
 #invite-qr:not(.loading) svg { animation: boot-in .25s; }
+.drawing { animation: boot-in .2s .3s both; }
+.drawing mask path { stroke-dasharray: 1 1.2; animation: draw 1.8s .3s cubic-bezier(.5, 0, .3, 1) infinite both; }
+@keyframes draw { 0% { stroke-dashoffset: 1.1; } 50%, 60% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1.1; } }
 /* Until the code works: the loading stroke in its place, and room for the digits. */
 #invite-qr.loading { background: none; padding: 42px; color: var(--sub); }
 #invite-qr.loading + #invite-line { visibility: hidden; }
@@ -300,8 +312,16 @@ body.carrying, body.carrying * { cursor: grabbing !important; }
   font-size: 20px; font-weight: 600; letter-spacing: .04em; font-variant-numeric: tabular-nums;
   -webkit-user-select: all; user-select: all; cursor: text;
 }
-#invite-copy, #m-together { all: unset; cursor: pointer; box-sizing: border-box; height: 36px; padding: 0 10px; border-radius: 10px; color: var(--sub); display: grid; place-items: center; text-align: center; }
-#m-together { height: 44px; width: 100%; font-weight: 500; color: var(--text); background: var(--page); }
+#invite-copy { all: unset; cursor: pointer; box-sizing: border-box; height: 36px; padding: 0 10px; border-radius: 10px; color: var(--sub); display: grid; place-items: center; text-align: center; }
+#menu #m-together { width: 100%; }
+#menu #m-together[hidden] { display: none; }
+/* Tapped, the button itself fills up while the code is made. */
+#menu #m-together { position: relative; isolation: isolate; overflow: hidden; }
+#m-together .progress { position: absolute; inset: 0; z-index: -1; opacity: 0; }
+#m-together .progress i { display: block; height: 100%; background: var(--text); opacity: .13; transform: scaleX(0); transform-origin: 0 0; }
+#m-together[aria-busy=true] { cursor: default; }
+#m-together[aria-busy=true] .progress { opacity: 1; }
+#invite:has(#m-together:not([hidden])) { padding: 0; margin-top: -6px; }   /* the two buttons are a pair */
 #invite-copy:hover { background: var(--page); }
 
 #menu .row[hidden] { display: none; }
@@ -343,8 +363,7 @@ button.person:focus-visible { outline: 2px solid var(--text); outline-offset: 2p
 /* ---------- pen panel ---------- */
 #panel-wrap {
   position: fixed; z-index: 4;
-  top: calc(env(safe-area-inset-top) + 76px); right: calc(env(safe-area-inset-right) + 16px);
-  max-width: calc(100vw - 32px); display: flex; flex-direction: column; align-items: flex-end;
+  max-width: calc(100vw - 32px); display: flex; flex-direction: column;
 }
 #panel-wrap[hidden] { display: none; }
 #panel {
@@ -414,7 +433,6 @@ button.person:focus-visible { outline: 2px solid var(--text); outline-offset: 2p
 /* ---------- eraser panel ---------- */
 #eraser-panel {
   position: fixed; z-index: 4;
-  top: calc(env(safe-area-inset-top) + 76px); right: calc(env(safe-area-inset-right) + 16px);
   box-sizing: border-box; padding: 12px; border-radius: 20px;
   background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow-float);
   display: flex; flex-direction: column; align-items: stretch; gap: 10px; color: var(--text);
@@ -503,7 +521,6 @@ body.at-home #eraser-panel { display: none; }
   display: grid; place-items: center;
 }
 .qr svg { width: 100%; height: 100%; display: block; }
-.qr.loading { background: var(--page); }
 #pair-raw {
   align-self: stretch; margin: -8px 0 0; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--sub);
   overflow-wrap: anywhere; text-align: center; -webkit-user-select: all; user-select: all; cursor: text;

@@ -15,15 +15,18 @@
     :root.to-page { --boot: #1a1a1a; }
     html { background: #1a1a1a; }
   }
-  /* The loading screen: the icon's stroke, drawn and lifted off again. It waits
-     a moment before showing, so a quick load has only the plain background. */
-  #boot { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--boot); color: var(--boot-ink); }
-  #boot svg { width: 120px; height: 120px; }
-  .drawing { animation: boot-in .2s .3s both; }
-  .drawing mask path { stroke-dasharray: 1 1.2; animation: boot-draw 1.8s .3s cubic-bezier(.5, 0, .3, 1) infinite both; }
+  /* The loading screen: the name, faint, filling to full strength from left to
+     right as the app's files arrive. On Home it then becomes the title (ui.js).
+     The same type as the title in app.css, larger. */
+  #boot { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; overflow: hidden; color: var(--boot-ink); }
+  #boot .sheet { position: absolute; inset: 0; background: var(--boot); }
+  #boot svg { position: absolute; }
+  #boot .word { --p: 0; position: relative; white-space: nowrap; font: 650 clamp(44px, 9vw, 84px)/1.2 -apple-system, system-ui, sans-serif; letter-spacing: -.02em;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--p) * 125% - 25%), rgba(0, 0, 0, .14) calc(var(--p) * 125%));
+    mask-image: linear-gradient(90deg, #000 calc(var(--p) * 125% - 25%), rgba(0, 0, 0, .14) calc(var(--p) * 125%)); }
+  /* A page has no title to become, so a quick load of one shows only its paper. */
+  .to-page #boot .word { animation: boot-in .3s .4s both; }
   @keyframes boot-in { from { opacity: 0; } }
-  @keyframes boot-draw { 0% { stroke-dashoffset: 1.1; } 50%, 60% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1.1; } }
-  @media (prefers-reduced-motion: reduce) { .drawing, .drawing mask path { animation: none; } }
 </style>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -59,20 +62,66 @@
 </head>
 <body class="at-home">
 
-<!-- The loading screen, until ui.js has something to show. It has to be an
-     inline SVG, and the stylesheet has to come after it, not in the head:
-     otherwise Safari shows blank white, in dark mode too, until every file is in. -->
-<div id="boot" role="status" aria-label="Loading"><svg class="drawing" viewBox="0 0 100 100" aria-hidden="true">
-  <mask id="boot-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><path d="M24 68C30 18 64 98 76 32" pathLength="1" fill="none" stroke="#fff" stroke-width="14"/></mask>
-  <path mask="url(#boot-mask)" fill="currentColor" d="M25.5 68.2L26.8 62.8L28.3 58.8L29.9 56.2L31.4 54.8L32.6 54.4L33.5 54.5L34.6 54.8L36.1 55.4L38.0 56.4L40.3 57.6L42.8 59.0L45.5 60.5L48.4 61.8L51.5 63.0L54.8 63.8L58.4 64.1L62.0 63.5L65.5 62.0L68.5 59.4L71.0 56.0L73.1 51.7L74.8 46.4L76.3 40.0L77.5 32.3A1.5 1.5 0 0 0 74.5 31.7L72.5 39.0L70.3 44.8L68.0 49.2L65.8 52.2L63.7 54.0L61.8 54.9L60.2 55.2L58.7 55.0L56.9 54.6L54.8 53.8L52.5 52.8L50.0 51.5L47.4 50.2L44.7 48.9L41.8 47.7L38.8 46.8L35.7 46.3L32.4 46.6L29.3 47.9L26.8 50.3L25.0 53.4L23.8 57.3L23.0 62.0L22.5 67.8A1.5 1.5 0 0 0 25.5 68.2Z"/>
-</svg></div>
+<!-- The loading screen, until ui.js has something to show. It has to be
+     inline, and the stylesheet has to come after it, not in the head:
+     otherwise Safari shows blank white, in dark mode too, until every file is in.
+     The empty svg is for that too: Safari waits for something over about 32 by
+     32 px, or a lot of text, and the name alone is too little. -->
+<div id="boot" role="status" aria-label="Loading"><div class="sheet"></div><svg width="64" height="64" aria-hidden="true"></svg><span class="word" aria-hidden="true">Elaboramus</span></div>
+<script>
+  // The loading screen in `el`: to(f) says how much has loaded (0 to 1) and the
+  // name fills at that pace; finish() fills what is left, then resolves.
+  window.bootScreen = function (el) {
+    var word = el.querySelector('.word'), at = 0, goal = 0, last = performance.now(), t0 = last, end = null, off = false;
+    function draw() { word.style.setProperty('--p', at.toFixed(4)); }
+    function frame(now) {
+      if (off) return;
+      var dt = Math.min(100, Math.max(0, now - last));
+      last = now;
+      if (end) {
+        var k = Math.min(1, Math.max(0, now - end.t) / end.ms);
+        at = end.from + (1 - end.from) * k * (2 - k);
+        if (k === 1) { off = true; end.done(); }
+      } else at += (goal - at) * (1 - Math.exp(-dt / 300));
+      draw();
+      requestAnimationFrame(frame);
+    }
+    draw();
+    requestAnimationFrame(frame);
+    return {
+      to: function (f) { goal = Math.max(goal, Math.min(1, f)); },
+      finish: function () {
+        return new Promise(function (res) {
+          var now = performance.now(), unseen = document.documentElement.classList.contains('to-page') && now - t0 < 400;
+          if (unseen || document.hidden) { off = true; res(); return; }
+          end = { t: now, from: at, ms: 150 + 300 * (1 - at), done: res };
+          setTimeout(res, 900);          // whatever happens, the app isn't kept waiting
+        });
+      }
+    };
+  };
+  (function () {
+    // The scripts and stylesheet below; test/sw.test.js checks the number.
+    var FILES = 15, here = {}, n = 0, screen = window.booting = bootScreen(document.getElementById('boot'));
+    if (!window.PerformanceObserver) return;
+    try {
+      new PerformanceObserver(function (list, me) {
+        list.getEntries().forEach(function (e) {
+          if (/\/(css|js|vendor)\/[^/]+$/.test(e.name) && !here[e.name]) { here[e.name] = 1; n++; }
+        });
+        if (n >= FILES) me.disconnect();
+        screen.to(.9 * n / FILES);       // the last tenth is opening the pages (ui.js)
+      }).observe({ type: 'resource', buffered: true });
+    } catch (e) {}
+  })();
+</script>
 <link rel="stylesheet" href="css/app.css">
 
 <!-- ---------- Home ---------- -->
 <main id="home" aria-label="All pages">
   <header class="home-head">
     <div class="home-title">
-      <h1 id="title">Elaboramus <span id="board">Whiteboard</span></h1>
+      <h1 id="title"><span id="brand">Elaboramus</span> <span id="board">Whiteboard</span></h1>
       <p id="count">&nbsp;</p>
     </div>
     <div class="home-actions">
@@ -161,7 +210,7 @@
 </div>
 
 <div id="menu" role="dialog" aria-label="Page menu" hidden>
-  <a href="#/" class="leave" aria-label="Leave, back to all pages"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Leave</a>
+  <a href="#/" class="wide leave" aria-label="Leave, back to all pages"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Leave</a>
   <div id="together" hidden>
     <span id="menu-sub"></span>
     <div id="people" class="people" role="list" aria-label="People drawing"></div>
@@ -170,7 +219,7 @@
   <div id="invite">
     <div id="invite-qr" role="img" aria-label="QR code to join this page"></div>
     <div id="invite-line"><span id="invite-code"></span><button id="invite-copy" type="button">Copy link</button></div>
-    <button id="m-together" type="button" hidden>Draw together</button>
+    <button id="m-together" class="wide" type="button" hidden><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>Draw together<span class="progress" aria-hidden="true"><i></i></span></button>
   </div>
   <div class="menu-list">
     <button id="m-name" class="row" type="button"><span id="menu-name"></span></button>

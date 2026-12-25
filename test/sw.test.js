@@ -12,6 +12,7 @@ test('offline copy: every script and stylesheet index.html loads is cached', () 
   const refs = [...html.matchAll(/(?:src|href)="((?:css|js|vendor)\/[^"?]+)"/g)].map(m => m[1]);
   assert.ok(refs.length > 10);
   assert.deepEqual([...refs].sort(), [...ASSETS].sort());
+  assert.equal(Number(/FILES = (\d+)/.exec(html)[1]), ASSETS.length, 'the loading bar counts them all');
 });
 
 test('offline copy: the cached files exist, and the decoder the camera loads is among them', () => {

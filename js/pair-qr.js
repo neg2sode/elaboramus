@@ -272,17 +272,16 @@
     $('pair-steps').innerHTML = list.map(([state, text], i) =>
       `<li class="${state}"><span class="num">${state === 'done' ? CHECK : i + 1}</span>${text}</li>`).join('');
   }
+  // The card opens finished: a code is made before it shows, never while.
   function showCard(role) {
     $('pair').hidden = false;
     $('pair-close').focus({ preventScroll: true });
-    $('pair-raw').textContent = '';
     $('pair-raw').hidden = true;
     $('pair-qr').hidden = false;
     $('pair-copy').hidden = false;
     $('pair-error').hidden = true;
     $('pair-steps').hidden = false;
     $('pair-qr').innerHTML = '';
-    $('pair-qr').classList.add('loading');
     $('pair-copy').disabled = true;
     if (role === 'offer') {
       $('pair-title').textContent = 'Draw together';
@@ -308,14 +307,13 @@
   function showCode(code) {
     pending.code = code;
     const link = linkFor(code);
-    $('pair-qr').classList.remove('loading');
     $('pair-qr').innerHTML = qrSvg(link);
     $('pair-raw').textContent = link;
     $('pair-raw').hidden = false;
     $('pair-copy').disabled = false;
   }
   function showError(text) {
-    $('pair-qr').classList.remove('loading');
+    if (!$('pair-qr').firstChild) $('pair-qr').hidden = true;      // no code came
     $('pair-error').textContent = text;
     $('pair-error').hidden = false;
     $('pair-steps').hidden = true;
@@ -358,12 +356,13 @@
     down = on;
     S.kvSet('relayDown', on).then(() => S.announce({ type: 'kv' }));
   }
-  let inv = null;            // { page, code, sent: '' | 'sending' | 'yes' }
+  let inv = null;            // { page, code, sent: '' | 'sending' | 'yes', asked: made by a tap on the button }
   let here = 0;              // how many others are on the page
   let sendT = 0;
   const live = () => { const r = P.current(); return inv && r && inv.page === r.id ? inv : null; };
   const menuOpen = () => !$('menu').hidden;
-  let drawing = '';          // the loading screen's stroke, borrowed before it goes
+  // The icon's stroke, drawing itself while there is no code yet (app.css).
+  const drawing = '<svg class="drawing" viewBox="0 0 100 100" aria-hidden="true"><mask id="invite-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><path d="M24 68C30 18 64 98 76 32" pathLength="1" fill="none" stroke="#fff" stroke-width="14"/></mask><path mask="url(#invite-mask)" fill="currentColor" d="M25.5 68.2L26.8 62.8L28.3 58.8L29.9 56.2L31.4 54.8L32.6 54.4L33.5 54.5L34.6 54.8L36.1 55.4L38.0 56.4L40.3 57.6L42.8 59.0L45.5 60.5L48.4 61.8L51.5 63.0L54.8 63.8L58.4 64.1L62.0 63.5L65.5 62.0L68.5 59.4L71.0 56.0L73.1 51.7L74.8 46.4L76.3 40.0L77.5 32.3A1.5 1.5 0 0 0 74.5 31.7L72.5 39.0L70.3 44.8L68.0 49.2L65.8 52.2L63.7 54.0L61.8 54.9L60.2 55.2L58.7 55.0L56.9 54.6L54.8 53.8L52.5 52.8L50.0 51.5L47.4 50.2L44.7 48.9L41.8 47.7L38.8 46.8L35.7 46.3L32.4 46.6L29.3 47.9L26.8 50.3L25.0 53.4L23.8 57.3L23.0 62.0L22.5 67.8A1.5 1.5 0 0 0 25.5 68.2Z"/></svg>';
 
   // A softer QR code: the same squares, with corners rounded where nothing
   // touches them, and round finder rings.
@@ -382,13 +381,26 @@
     return `<svg viewBox="0 0 ${n} ${n}" aria-hidden="true"><path fill-rule="evenodd" d="${d}" fill="#1d1d1f"/></svg>`;
   }
 
+  // The button fills up. How long a step takes isn't known, so the fill eases
+  // towards the step's end and only gets there when the step is really done.
+  function progress(to, ms) {
+    const bar = $('m-together').querySelector('.progress i');
+    bar.style.transition = 'transform ' + ms + 'ms cubic-bezier(.1, .6, .3, 1)';
+    bar.style.transform = 'scaleX(' + to + ')';
+  }
+  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pause = ms => new Promise(res => setTimeout(res, ms));
+
   // Show the code as things stand.
   function tile() {
     if (!menuOpen()) return;
     const v = live(), qr = $('invite-qr'), ready = !!v && v.sent === 'yes';
     $('invite').hidden = here >= 3;       // the page is full
-    qr.hidden = $('invite-line').hidden = !v;
-    $('m-together').hidden = !!v;
+    // Tapped, the button stays put until there is a code, or the card opens.
+    const waits = !!v && v.asked && !ready;
+    qr.hidden = $('invite-line').hidden = !v || waits;
+    $('m-together').hidden = !!v && !waits;
+    $('m-together').setAttribute('aria-busy', String(waits));
     qr.classList.toggle('loading', !ready);
     qr.setAttribute('aria-label', ready ? 'QR code to join this page' : 'Getting a code');
     const shows = ready ? v.code : 'loading';
@@ -409,7 +421,7 @@
   }
   function closeTile() { clearTimeout(sendT); }
 
-  async function send(asked) {
+  async function send(asked, offer) {
     clearTimeout(sendT);
     const rec = P.current(), mine = live();
     if (!rec || !mine || mine.sent) return;
@@ -423,6 +435,7 @@
       await L.post(channel, note);
       mine.sent = 'yes';
       setDown(false);
+      if (offer) offer.then(drop);
       setTimeout(() => {                  // too old: a fresh one, if it is being looked at
         if (inv !== mine) return;
         inv = null;
@@ -431,10 +444,15 @@
     } catch (e) {
       console.warn('Elaboramus: relay', e);
       setDown(true);
-      if (inv !== mine) return;
-      inv = null;
-      // Asked for by a tap: the two-scan QR codes, which need no relay.
-      if (asked && menuOpen() && P.current() === rec) { ui().closeMenu(); startOffer(); }
+      // Asked for by a tap: the two-scan QR codes, which need no relay. The
+      // button fills until they are ready to show.
+      if (asked) progress(0.9, 3000);
+      const made = asked ? await (offer || makeOffer(rec)) : null;
+      if (made) { progress(1, 120); await pause(150); }     // seen to finish
+      const still = inv === mine && menuOpen() && P.current() === rec;
+      if (inv === mine) inv = null;
+      if (made && still) { ui().closeMenu(); showOffer(rec, made); return; }
+      if (made) drop(made);
     }
     tile();
   }
@@ -442,26 +460,36 @@
   function together() {
     const rec = P.current();
     if (!rec) return;
-    inv = { page: rec.id, code: L.newCode(), sent: '' };
+    if (live()) return;                   // already on its way
+    inv = { page: rec.id, code: L.newCode(), sent: '', asked: true };
+    progress(0.02, 0);
+    void $('m-together').offsetWidth;
+    progress(calm() ? 0.1 : 0.65, 4000);
     tile();
-    send(true);
+    // With the relay down last time, it most likely still is: make the other
+    // code meanwhile, so there is one wait and not two.
+    send(true, down ? makeOffer(rec) : null);
   }
 
-  // Without the relay: this device's offer as a QR code, then the other's answer.
-  async function startOffer() {
-    const rec = P.current();
-    if (!rec) return;
-    cancel();
-    const g = gen;
-    showCard('offer');
+  // Without the relay: this device's offer as a QR code, then the other's
+  // answer. Resolves to { o, code }, or {} if this browser can't.
+  async function makeOffer(rec) {
+    let o = null;
     try {
-      const o = await R.rtcOffer();
-      if (g !== gen) { o.pc.close(); return; }
-      pending = { role: 'offer', pc: o.pc, dc: o.dc, page: rec.id };
-      showCode(await encode('o', { p: rec.id, s: o.sdp }));
+      o = await R.rtcOffer();
+      return { o, code: await encode('o', { p: rec.id, s: o.sdp }) };
     } catch (e) {
-      if (g === gen) showError('This browser can’t connect to other devices.');
+      drop({ o });
+      return {};
     }
+  }
+  const drop = made => { if (made.o) { try { made.o.pc.close(); } catch (e) {} } };
+  function showOffer(rec, { o, code }) {
+    cancel();
+    showCard('offer');
+    if (!code) { showError('This browser can’t connect to other devices.'); return; }
+    pending = { role: 'offer', pc: o.pc, dc: o.dc, page: rec.id };
+    showCode(code);
   }
 
   // The other side of a short code: find the invitation, open the page, and
@@ -543,12 +571,12 @@
     }
     await ui().goToPage(o.p);
     if (g !== gen) return;
-    showCard('answer');
     try {
-      const a = await R.rtcAnswer(o.s);
-      if (g !== gen) { a.pc.close(); return; }
+      const a = await R.rtcAnswer(o.s), code = await encode('a', { p: o.p, s: a.sdp });
+      if (g !== gen || !P.current() || P.current().id !== o.p) { a.pc.close(); return; }
       pending = { role: 'answer', pc: a.pc, page: o.p };
-      showCode(await encode('a', { p: o.p, s: a.sdp }));
+      showCard('answer');
+      showCode(code);
       // Wait for the first device to scan (a few minutes at most).
       const dc = await new Promise((res, rej) => {
         const t = setTimeout(() => rej(new Error('timeout')), 5 * 60 * 1000);
@@ -559,7 +587,9 @@
       await R.rtcAttach(a.pc, dc, P.connect);
       if (g === gen) connected();
     } catch (e) {
-      if (g === gen) showError(NO_CONNECT);
+      if (g !== gen) return;
+      if ($('pair').hidden) showCard('answer');
+      showError(NO_CONNECT);
     }
   }
 
@@ -682,7 +712,6 @@
   }
 
   function wire() {
-    drawing = $('boot') ? $('boot').innerHTML.replaceAll('boot-mask', 'invite-mask') : '';
     $('m-together').addEventListener('click', together);
     $('invite-copy').addEventListener('click', () => { const v = live(); if (v && v.sent === 'yes') copyLink(v.code); });
     $('pair-close').addEventListener('click', cancel);

@@ -35,11 +35,81 @@
 
   // ---------- toolbar ----------
   function setTool(t) {
+    if (t === 'eraser' && tool !== 'eraser') maybeUndoHint();
     tool = t;
     if (t !== 'pen') closePanel();
     if (t !== 'eraser') closeEraser();
     refresh();
   }
+
+  // ---------- moving the toolbar ----------
+  // Dragged by any part of it, it goes to the nearest corner (a flick counts),
+  // per device. Shift and an arrow key do the same from the keyboard.
+  const DRAG_PX = 8, FLICK_MS = 120;
+  let corner = 'tl';
+  function setCorner(c, keep) {
+    corner = /^[tb][lr]$/.test(c) ? c : 'tl';
+    document.body.dataset.corner = corner;
+    if (keep) saveKv('corner', corner);
+  }
+  // To a corner from wherever the toolbar is now, sliding there.
+  function glideTo(c) {
+    const bar = $('bar'), was = bar.getBoundingClientRect();
+    bar.style.transform = '';
+    setCorner(c, c !== corner);
+    if (calm()) return;
+    const now = bar.getBoundingClientRect();
+    bar.animate([{ transform: 'translate(' + (was.left - now.left) + 'px,' + (was.top - now.top) + 'px)' }, { transform: 'none' }],
+      { duration: 380, easing: 'cubic-bezier(.2, 1.25, .4, 1)' });
+  }
+  function wireBar() {
+    const bar = $('bar');
+    let d = null, moved = false;         // moved: the click ending a drag isn't a tap on a button
+    bar.addEventListener('pointerdown', e => {
+      moved = false;
+      if (d || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      d = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false, last: [] };
+    });
+    // On the window: the pointer can leave the toolbar before the drag begins.
+    addEventListener('pointermove', e => {
+      if (!d || e.pointerId !== d.id) return;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!d.on) {
+        if (Math.hypot(dx, dy) < DRAG_PX) return;
+        d.on = moved = true;
+        closeMenu(); closePanel(); closeEraser();
+        for (const a of bar.getAnimations()) a.finish();
+        bar.classList.add('dragging');
+        try { bar.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      d.last.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
+      while (e.timeStamp - d.last[0].t > FLICK_MS) d.last.shift();
+      bar.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    });
+    const drop = e => {
+      if (!d || e.pointerId !== d.id) return;
+      const { on, last } = d;
+      d = null;
+      if (!on) return;
+      bar.classList.remove('dragging');
+      if (e.type === 'pointercancel') { glideTo(corner); return; }
+      const r = bar.getBoundingClientRect(), a = last[0], z = last[last.length - 1], t = Math.max(16, e.timeStamp - a.t);
+      // Where it would coast to: a flick carries on for a moment.
+      const x = r.left + r.width / 2 + (z.x - a.x) / t * 180, y = r.top + r.height / 2 + (z.y - a.y) / t * 180;
+      glideTo((y < innerHeight / 2 ? 't' : 'b') + (x < innerWidth / 2 ? 'l' : 'r'));
+    };
+    addEventListener('pointerup', drop);
+    addEventListener('pointercancel', drop);
+    bar.addEventListener('click', e => { if (moved) { moved = false; e.preventDefault(); e.stopPropagation(); } }, true);
+    bar.addEventListener('keydown', e => {
+      const to = { ArrowUp: 't' + corner[1], ArrowDown: 'b' + corner[1], ArrowLeft: corner[0] + 'l', ArrowRight: corner[0] + 'r' }[e.key];
+      if (!e.shiftKey || !to) return;
+      e.preventDefault();
+      if (to !== corner) { closeMenu(); closePanel(); closeEraser(); glideTo(to); }
+    });
+  }
+  // The band at the top and bottom that floating menus keep clear of.
+  const roomTop = () => (corner[0] === 't' ? 76 : 12), roomBottom = () => (corner[0] === 'b' ? 76 : 12);
 
   // ---------- eraser panel ----------
   const eraserOpen = () => !$('eraser-panel').hidden;
@@ -96,7 +166,8 @@
   }
 
   // The people list in the page menu: you first (tap to set your name), then
-  // everyone connected. Stop sharing shows while the page is shared.
+  // everyone connected. Stop sharing shows while someone is, or
+  // would reconnect by themselves.
   const initial = n => (Array.from(String(n || '?').trim())[0] || '?').toUpperCase();
   function person(name, label, tag) {
     const el = document.createElement(tag);
@@ -112,7 +183,7 @@
   function renderPeople() {
     if (!menuOpen()) return;
     const box = $('people');
-    $('m-leave').hidden = !P.inSession();
+    $('m-leave').hidden = !peerCount && !P.reconnects();
     $('together').hidden = !peerCount;
     if (!peerCount) { box.replaceChildren(); return; }
     const me = person(P.deviceName(), 'You', 'button');
@@ -282,10 +353,10 @@
     (colsOpen ? menu : cols).hidden = true;
     el.hidden = false;
     $('sel-swatch').style.background = C.show(pen().c);
-    const w = el.offsetWidth, H = C.size().h, top = 76;
+    const w = el.offsetWidth, H = C.size().h, top = roomTop(), low = H - roomBottom();
     let y = r.top - 46 - 14;
     if (y < top) y = r.bottom + 14;
-    if (y + 46 > H - 12) y = Math.max(top, Math.min(H - 58, r.top + 12));
+    if (y + 46 > low) y = Math.max(top, Math.min(low - 46, r.top + 12));
     el.style.left = clampX((r.left + r.right) / 2, w) + 'px';
     el.style.top = y + 'px';
   }
@@ -314,7 +385,7 @@
     S.kvGet('clip').then(v => { X.loadClip(v); pb.disabled = !X.canPaste(); });
     m.hidden = false;
     let top = y - 22 - 14 - 46;
-    if (top < 76) top = y + 22 + 14;
+    if (top < roomTop()) top = y + 22 + 14;
     m.style.left = clampX(x, m.offsetWidth) + 'px';
     m.style.top = top + 'px';
   }
@@ -357,9 +428,12 @@
     S.kvSet('pencilPrompted', true);
     $('prompt').hidden = false;
   }
-  // Shown once, after the first action on a device where fingers have touched the page.
+  // Shown once, on a device with touch: when someone reaches for the eraser
+  // soon after drawing, which is when undo would have done.
+  const JUST_DREW_MS = 15000;
+  let drewAt = -Infinity;
   let touched = false;
-  addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touched = true; }, true);
+  addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') touched = true; }, true);
   // Shown once, a few strokes into drawing with a finger.
   let holdHinted = false, strokes = 0;
   function holdSeen() { if (!holdHinted) { holdHinted = true; S.kvSet('holdHinted', true); } }
@@ -369,7 +443,7 @@
     toast('Hold a finger still to select or paste');
   }
   function maybeUndoHint() {
-    if (undoHinted || !touched) return;
+    if (undoHinted || !touched || performance.now() - drewAt > JUST_DREW_MS) return;
     undoHinted = true;
     S.kvSet('undoHinted', true);
     toast('Tap with two fingers to undo');
@@ -677,9 +751,51 @@
   function booted() {
     const b = $('boot');
     if (!b) return;
-    if (calm()) b.remove(); else fadeAway(b);
-    drawBoard(false);
+    spare = spare || b.cloneNode(true);
+    b.dataset.done = '';
+    return window.booting.finish().then(async () => {
+      if (calm() || document.hidden) b.remove();
+      else if (atHome()) await landTitle(b);
+      else fadeAway(b);
+      drawBoard(false);
+    });
   }
+  // The loading screen's name shrinks into its place in Home's title, over Home,
+  // which can be used meanwhile; then the second word is written.
+  async function landTitle(b) {
+    const word = b.querySelector('.word'), head = $('title');
+    const box = el => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
+    const from = box(word), to = box($('brand')), s = to.width / from.width;
+    word.style.transformOrigin = '0 0';
+    // The line boxes differ in height, not the letters' place in them: match middles.
+    const own = word.getBoundingClientRect(), mid = (from.top + from.height / 2 - own.top) * s;
+    const x = to.left - own.left - (from.left - own.left) * s, y = to.top + to.height / 2 - own.top - mid;
+    b.style.pointerEvents = 'none';
+    head.style.visibility = 'hidden';
+    b.querySelector('.sheet').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, delay: 60, easing: 'ease-out', fill: 'both' });
+    const move = word.animate([{ transform: 'none' }, { transform: `translate(${x}px, ${y}px) scale(${s})` }], { duration: 620, easing: 'cubic-bezier(.5, 0, .1, 1)', fill: 'forwards' });
+    await Promise.race([move.finished, new Promise(res => setTimeout(res, 1200))]).catch(() => {});
+    head.style.visibility = '';
+    b.remove();
+  }
+  // For the browser's console: playLoad() plays the loading screen over Home
+  // again, as if the files took that many seconds to arrive, in fits and starts.
+  let spare = null;
+  window.playLoad = async (seconds = 9) => {
+    if ($('boot') || !spare) return 'Already loading';
+    const b = spare.cloneNode(true), files = 15;
+    document.body.prepend(b);
+    window.booting = window.bootScreen(b);
+    document.documentElement.classList.remove('to-page');
+    if (!atHome()) { location.hash = '#/'; }
+    const gaps = Array.from({ length: files }, () => 0.2 + Math.random() ** 2 * 2), all = gaps.reduce((a, g) => a + g, 0);
+    for (let i = 0; i < files; i++) {
+      await new Promise(res => setTimeout(res, gaps[i] / all * seconds * 1000));
+      window.booting.to(0.9 * (i + 1) / files);
+    }
+    await booted();
+    return 'Loaded in ' + seconds + ' s';
+  };
 
   // ---------- zooming between Home and a page ----------
   // Leaving a page for Home, a still of the page shrinks into the page's card,
@@ -858,6 +974,8 @@
     tap($('prompt-yes'), () => { $('prompt').hidden = true; setInputMode('pencil'); toast('Apple Pencil draws; fingers scroll. Change it in the pen settings.'); });
     tap($('prompt-no'), () => { $('prompt').hidden = true; });
 
+    wireBar();
+
     // Page menu
     tap($('menu-btn'), e => {
       if (menuOpen()) closeMenu();
@@ -991,6 +1109,7 @@
     if (Array.isArray(sl) && sl.length === 6) slots = sl.map(M.toHex8);
     inputMode = (await S.kvGet('input')) === 'pencil' ? 'pencil' : 'finger';
     pencilPrompted = !!(await S.kvGet('pencilPrompted'));
+    if (!$('bar').classList.contains('dragging')) setCorner(await S.kvGet('corner'));
     undoHinted = !!(await S.kvGet('undoHinted'));
     holdHinted = !!(await S.kvGet('holdHinted'));
     installHinted = !!(await S.kvGet('installHinted'));
@@ -1021,7 +1140,7 @@
 
     await loadSettings();
     setupSysUndo();
-    P.onAction(maybeUndoHint);
+    P.onAction(() => { if (tool === 'pen') drewAt = performance.now(); });
     P.onAction(maybeHoldHint);
     const first = route();
     offline();
