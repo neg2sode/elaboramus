@@ -56,10 +56,10 @@
       return el;
     }));
 
-    $('bin-items').replaceChildren(...pages.slice().reverse().map(r => {
+    $('bin-items').replaceChildren(...pages.slice().reverse().map((r, i) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.setAttribute('aria-label', 'Put back ' + r.name);
+      b.setAttribute('aria-label', 'Put back ' + (Elab.model.pageName(r) || 'page ' + (i + 1) + ' of ' + n));
       const th = document.createElement('span');
       th.className = 'thumb';
       th.append(picture(r, url.get(r.id)));
@@ -67,10 +67,14 @@
       back.className = 'back';
       back.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
       th.append(back);
-      const nm = document.createElement('span');
-      nm.className = 'name';
-      nm.textContent = r.name;
-      b.append(th, nm);
+      b.append(th);
+      const named = Elab.model.pageName(r);
+      if (named) {
+        const nm = document.createElement('span');
+        nm.className = 'name';
+        nm.textContent = named;
+        b.append(nm);
+      }
       b.addEventListener('click', e => putBack(r.id, th.getBoundingClientRect(), e.detail === 0));
       return b;
     }));

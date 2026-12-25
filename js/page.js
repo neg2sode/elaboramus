@@ -62,9 +62,9 @@
     session = Elab.peers.createSession({
       page: r.id, client, name: deviceName(), sheet: sh, clock: clk,
       onChange: applyPeer, onLive: peerLive,
-      onPeers: list => { Elab.mesh.peersChanged(list.length); if (ui().peersChanged) ui().peersChanged(list); },
+      onPeers: list => { if (list.length) metSomeone(); Elab.mesh.peersChanged(list.length); if (ui().peersChanged) ui().peersChanged(list); },
       onFull: pageFull,
-      title: () => (rec && !rec.joined ? rec.name : undefined),
+      title: () => (rec && !rec.joined ? M.pageName(rec) : undefined),
       onTitle: t => { if (rec && rec.joined) adoptName(t); },
       secret: () => (rec && !rec.left ? rec.secret : undefined),
       onSecret: adoptSecret,
@@ -78,7 +78,12 @@
   // ---------- drawing together ----------
   // A shared page (one with a secret) meets the others on its relay channel
   // whenever it is open, unless this device left the session.
+  // A page whose code nobody has used yet (met: false) stops listening once
+  // the code has run out, so merely opening the menu doesn't leave it connected
+  // for good.
+  const CODE_MS = 10 * 60 * 1000;
   function joinMesh() {
+    if (rec && rec.met === false && Date.now() - (rec.asked || 0) > CODE_MS) return;
     // On the relay everyone links to everyone, so a QR hub stops forwarding
     // (forwarded live points would arrive twice).
     if (rec && rec.secret && !rec.left && session) {
@@ -99,8 +104,14 @@
     const id = rec.id;
     if (!rec.secret || rec.left || (given && given !== rec.secret)) {
       const secret = given || rec.secret || Elab.relay.newSecret();
+      if (!given && !rec.secret) rec.met = false;
       rec.secret = secret; delete rec.left;
-      await S.updatePage(id, r => { r.secret = secret; delete r.left; });
+      const met = rec.met;
+      await S.updatePage(id, r => { r.secret = secret; delete r.left; if (met === false) r.met = false; });
+    }
+    if (rec && rec.id === id && rec.met === false) {
+      const asked = rec.asked = Date.now();
+      await S.updatePage(id, r => { r.asked = asked; });
     }
     joinMesh();
     return rec && rec.id === id ? rec.secret : null;
@@ -126,7 +137,13 @@
     await S.updatePage(rec.id, r => { r.left = true; });
     ui().refresh();
   }
-  const inSession = () => !!(rec && rec.secret && !rec.left);
+  // Has anyone ever joined? Until then there is no sharing to stop.
+  const inSession = () => !!(rec && rec.secret && !rec.left && rec.met !== false);
+  function metSomeone() {
+    if (!rec || rec.met !== false) return;
+    rec.met = true;
+    S.updatePage(rec.id, r => { r.met = true; });
+  }
 
   function setMyName(n) {
     myName = n;
@@ -487,7 +504,7 @@
 
   async function rename(name) {
     if (!rec) return;
-    name = name.trim().slice(0, 200) || 'Untitled';
+    name = name.trim().slice(0, 200);   // empty: a page without a name
     rec.name = name;
     delete rec.joined;
     await S.updatePage(rec.id, r => { r.name = name; delete r.joined; });

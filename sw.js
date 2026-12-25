@@ -72,7 +72,7 @@ if (typeof module === 'object' && module.exports) {
 async function networkFirst(req, fallback) {
   const cache = await caches.open(CACHE);
   try {
-    const res = await fetch(req);
+    const res = await (VERSION === 'dev' ? fetchFresh(req.url) : fetch(req));
     if (res.ok) cache.put(fallback || req, res.clone());
     return res;
   } catch (err) {
@@ -80,6 +80,16 @@ async function networkFirst(req, fallback) {
     if (hit) return hit;
     throw err;
   }
+}
+
+// Local files, checked with the server every time. It sends no cache lifetime,
+// so the browser would guess one and reuse an old script beside a new one,
+// which breaks the app; the header stops its memory cache doing that too.
+async function fetchFresh(url) {
+  const res = await fetch(url, { cache: 'no-cache' });
+  const headers = new Headers(res.headers);
+  headers.set('Cache-Control', 'no-cache');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
 async function cacheFirst(req) {

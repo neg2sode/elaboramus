@@ -1,7 +1,7 @@
 /* Elaboramus pairing (design/Pair.dc.html, design/Scan.dc.html).
 
-   With the relay (relay.js): the device on the page shows a 6-digit code,
-   also as a small QR code of the link <site>/#482917. The code leads to an
+   With the relay (relay.js): the page menu shows a 6-digit code, also as
+   a QR code of the link <site>/#482917. The code leads to an
    invitation on the relay (the page's id, name and secret, encrypted with a
    key from the code); the other device scans or types it, opens the page and
    meets everyone on the page's own channel (mesh.js). One scan, or six
@@ -237,7 +237,7 @@
   if (typeof module === 'object' && module.exports) { module.exports = Q; return; }
 
   // ---------- browser: the pairing card and the camera ----------
-  const R = Elab.peers, S = Elab.store, P = Elab.page, L = Elab.relay;
+  const R = Elab.peers, S = Elab.store, P = Elab.page, L = Elab.relay, M = Elab.model;
   const CODE_MS = 10 * 60 * 1000;     // a short code lives this long
   const LOOKUP_MS = 8000;             // how long to look for an offer on the relay
   const ui = () => Elab.ui;
@@ -245,17 +245,21 @@
   const NO_CONNECT = 'Couldn’t connect. Use the same Wi-Fi, or a phone hotspot.';
   const linkFor = code => location.origin + location.pathname + '#' + code;
 
-  let pending = null;        // { role: 'invite' | 'offer' | 'answer' | 'lookup' | 'joining', pc?, dc?, page, code, short?, relay?, peers? }
+  let pending = null;        // { role: 'offer' | 'answer' | 'lookup' | 'joining', pc?, dc?, page, code, relay? }
   let gen = 0;               // bumps on cancel, so stale async steps stop
 
   // QR code as SVG: dark modules on white, sharp at any size. The digits at
   // the end of a link go in a numeric segment, the densest kind.
-  function qrSvg(text) {
+  function qrFor(text) {
     const q = qrcode(0, 'L');
     const m = /^(.*?)(\d*)$/.exec(text);
     if (m[1]) q.addData(m[1], 'Byte');
     if (m[2]) q.addData(m[2], 'Numeric');
     q.make();
+    return q;
+  }
+  function qrSvg(text) {
+    const q = qrFor(text);
     const n = q.getModuleCount();
     let d = '';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
@@ -268,18 +272,15 @@
     $('pair-steps').innerHTML = list.map(([state, text], i) =>
       `<li class="${state}"><span class="num">${state === 'done' ? CHECK : i + 1}</span>${text}</li>`).join('');
   }
-  function showCard(role, name) {
+  function showCard(role) {
     $('pair').hidden = false;
     $('pair-close').focus({ preventScroll: true });
     $('pair-raw').textContent = '';
     $('pair-raw').hidden = true;
-    $('pair-code').hidden = true;
     $('pair-qr').hidden = false;
     $('pair-copy').hidden = false;
-    $('pair-page').hidden = !name;
     $('pair-error').hidden = true;
     $('pair-steps').hidden = false;
-    $('pair-name').textContent = name;
     $('pair-qr').innerHTML = '';
     $('pair-qr').classList.add('loading');
     $('pair-copy').disabled = true;
@@ -313,19 +314,6 @@
     $('pair-raw').hidden = false;
     $('pair-copy').disabled = false;
   }
-  // The short code: big digits and a small QR code of the short link.
-  function showShort(code) {
-    pending.short = code;
-    pending.code = code;
-    $('pair-qr').classList.remove('loading');
-    $('pair-qr').innerHTML = qrSvg(linkFor(code));
-    $('pair-code').textContent = code.slice(0, 3) + ' ' + code.slice(3);
-    $('pair-code').hidden = false;
-    $('pair-sub').textContent = 'Scan this with the other device, or type the code there under Join.';
-    steps([['now', 'They scan or type this code'], ['later', 'You’re drawing together']]);
-    $('pair-scan').hidden = true;
-    $('pair-copy').disabled = false;
-  }
   function showError(text) {
     $('pair-qr').classList.remove('loading');
     $('pair-error').textContent = text;
@@ -350,24 +338,122 @@
     ui().toast('Connected');
   }
 
-  // Draw together, on the device with the page open: a 6-digit code for an
-  // invitation on the relay; the two-scan QR codes if the relay can't be reached.
+  async function copyLink(code) {
+    try { await navigator.clipboard.writeText(linkFor(code)); ui().toast('Link copied'); }
+    catch (e) { prompt('Copy this link', linkFor(code)); }
+  }
+
+  // ---------- Draw together: the code in the page menu ----------
+  // It is made when the menu opens, and shows once the invitation is on the
+  // relay, never before: a code on screen always works. Sending waits a moment,
+  // so opening the menu just to leave shares nothing. A code stays for its 10
+  // minutes and works for everyone who joins. After Stop sharing, a button
+  // takes its place: only a tap shares that page again.
+  const SEND_MS = 600;
+  // Once the relay has failed, the menu only offers the button, until a tap on
+  // it gets through again (kept per device).
+  let down = false;
+  function setDown(on) {
+    if (down === on) return;
+    down = on;
+    S.kvSet('relayDown', on).then(() => S.announce({ type: 'kv' }));
+  }
+  let inv = null;            // { page, code, sent: '' | 'sending' | 'yes' }
+  let here = 0;              // how many others are on the page
+  let sendT = 0;
+  const live = () => { const r = P.current(); return inv && r && inv.page === r.id ? inv : null; };
+  const menuOpen = () => !$('menu').hidden;
+  let drawing = '';          // the loading screen's stroke, borrowed before it goes
+
+  // A softer QR code: the same squares, with corners rounded where nothing
+  // touches them, and round finder rings.
+  function softQr(text) {
+    const q = qrFor(text), n = q.getModuleCount();
+    const finder = (r, c) => (r < 7 && (c < 7 || c > n - 8)) || (r > n - 8 && c < 7);
+    const on = (r, c) => r >= 0 && c >= 0 && r < n && c < n && !finder(r, c) && q.isDark(r, c);
+    const box = (x, y, w, tl, tr, br, bl) => `M${x + tl} ${y}H${x + w - tr}a${tr} ${tr} 0 0 1 ${tr} ${tr}V${y + w - br}a${br} ${br} 0 0 1 ${-br} ${br}H${x + bl}a${bl} ${bl} 0 0 1 ${-bl} ${-bl}V${y + tl}a${tl} ${tl} 0 0 1 ${tl} ${-tl}z`;
+    let d = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      if (!on(r, c)) continue;
+      const u = on(r - 1, c), b = on(r + 1, c), l = on(r, c - 1), t = on(r, c + 1), k = 0.5;
+      d += box(c, r, 1, u || l ? 0 : k, u || t ? 0 : k, b || t ? 0 : k, b || l ? 0 : k);
+    }
+    for (const [x, y] of [[0, 0], [n - 7, 0], [0, n - 7]]) d += box(x, y, 7, 2, 2, 2, 2) + box(x + 1, y + 1, 5, 1.2, 1.2, 1.2, 1.2) + box(x + 2, y + 2, 3, 0.9, 0.9, 0.9, 0.9);
+    return `<svg viewBox="0 0 ${n} ${n}" aria-hidden="true"><path fill-rule="evenodd" d="${d}" fill="#1d1d1f"/></svg>`;
+  }
+
+  // Show the code as things stand.
+  function tile() {
+    if (!menuOpen()) return;
+    const v = live(), qr = $('invite-qr'), ready = !!v && v.sent === 'yes';
+    $('invite').hidden = here >= 3;       // the page is full
+    qr.hidden = $('invite-line').hidden = !v;
+    $('m-together').hidden = !!v;
+    qr.classList.toggle('loading', !ready);
+    qr.setAttribute('aria-label', ready ? 'QR code to join this page' : 'Getting a code');
+    const shows = ready ? v.code : 'loading';
+    if (!v || qr.dataset.shows === shows) return;
+    qr.dataset.shows = shows;
+    qr.innerHTML = ready ? softQr(linkFor(v.code)) : drawing;
+    $('invite-code').textContent = ready ? v.code.slice(0, 3) + ' ' + v.code.slice(3) : '';
+  }
+  // The menu opens, and closes.
+  function openTile() {
+    const rec = P.current();
+    if (!rec) return;
+    here = P.peers().length;
+    if (!live() && !rec.left && !down) inv = { page: rec.id, code: L.newCode(), sent: '' };
+    tile();
+    clearTimeout(sendT);
+    if (live() && !inv.sent && here < 3) sendT = setTimeout(() => send(false), SEND_MS);
+  }
+  function closeTile() { clearTimeout(sendT); }
+
+  async function send(asked) {
+    clearTimeout(sendT);
+    const rec = P.current(), mine = live();
+    if (!rec || !mine || mine.sent) return;
+    mine.sent = 'sending';
+    try {
+      const secret = await P.share();
+      if (inv !== mine) return;
+      const { channel, key } = await L.derive(mine.code);
+      const note = await L.seal(key, { k: 'invite', p: rec.id, s: secret, n: M.pageName(rec), at: Date.now() });
+      if (inv !== mine) return;
+      await L.post(channel, note);
+      mine.sent = 'yes';
+      setDown(false);
+      setTimeout(() => {                  // too old: a fresh one, if it is being looked at
+        if (inv !== mine) return;
+        inv = null;
+        if (menuOpen()) openTile();
+      }, CODE_MS);
+    } catch (e) {
+      console.warn('Elaboramus: relay', e);
+      setDown(true);
+      if (inv !== mine) return;
+      inv = null;
+      // Asked for by a tap: the two-scan QR codes, which need no relay.
+      if (asked && menuOpen() && P.current() === rec) { ui().closeMenu(); startOffer(); }
+    }
+    tile();
+  }
+  // The button: after Stop sharing, or once the relay has failed.
+  function together() {
+    const rec = P.current();
+    if (!rec) return;
+    inv = { page: rec.id, code: L.newCode(), sent: '' };
+    tile();
+    send(true);
+  }
+
+  // Without the relay: this device's offer as a QR code, then the other's answer.
   async function startOffer() {
     const rec = P.current();
     if (!rec) return;
     cancel();
     const g = gen;
-    showCard('offer', rec.name);
-    pending = { role: 'invite', page: rec.id, peers: P.peers().length };
-    let short = null;
-    try { short = await invite(rec, g); } catch (e) { console.warn('Elaboramus: relay', e); }
-    if (g !== gen) return;
-    if (short) {
-      showShort(short);
-      // A code lives 10 minutes; then a fresh one replaces it.
-      setTimeout(() => { if (g === gen && pending && pending.role === 'invite') startOffer(); }, CODE_MS);
-      return;
-    }
+    showCard('offer');
     try {
       const o = await R.rtcOffer();
       if (g !== gen) { o.pc.close(); return; }
@@ -378,23 +464,13 @@
     }
   }
 
-  // Put the page's invitation on the relay under a new short code.
-  async function invite(rec, g) {
-    const secret = await P.share();
-    if (!secret || g !== gen) return null;
-    const short = L.newCode();
-    const { channel, key } = await L.derive(short);
-    await L.post(channel, await L.seal(key, { k: 'invite', p: rec.id, s: secret, n: rec.name, at: Date.now() }));
-    return short;
-  }
-
   // The other side of a short code: find the invitation, open the page, and
   // let mesh.js connect to everyone on it.
   async function joinShort(short) {
     cancel();
     const g = gen;
     pending = { role: 'lookup' };
-    showCard('join', '');
+    showCard('join');
     let ch = null;
     try {
       const { channel, key } = await L.derive(short);
@@ -424,7 +500,7 @@
     if (had && had.binned) await S.updatePage(m.p, r => { delete r.binned; });   // joining takes it out of the bin
     if (!had) {
       const now = Date.now();
-      const name = typeof m.n === 'string' && m.n.trim() ? m.n.trim().slice(0, 200) : 'Shared page';
+      const name = M.pageName({ name: m.n });
       await S.putPage({ id: m.p, name, created: now, edited: now, clock: 0, view: null });
     }
     pending = null;                       // so opening the page doesn't cancel this
@@ -441,9 +517,13 @@
 
   // Told by the page when people come and go.
   function peers(n) {
+    const more = n > here;
+    here = n;
+    // The menu stays open and lists them: a third and fourth may be joining.
+    if (more && inv && inv.sent === 'yes' && !menuOpen()) ui().toast('Connected');
+    tile();
     if (!pending) return;
-    if ((pending.role === 'joining' && n > 0) || (pending.role === 'invite' && n > pending.peers)) connected();
-    else if (pending.role === 'invite') pending.peers = n;
+    if (pending.role === 'joining' && n > 0) connected();
   }
   function full() {
     if (pending && pending.role === 'joining') showError('This page is full (4 of 4).');
@@ -457,13 +537,13 @@
     if (!had) {
       // Named once the first device says hello.
       const now = Date.now();
-      await S.putPage({ id: o.p, name: 'Shared page', created: now, edited: now, clock: 0, view: null, joined: true });
+      await S.putPage({ id: o.p, name: '', created: now, edited: now, clock: 0, view: null, joined: true });
     } else if (had.binned) {
       await S.updatePage(o.p, r => { delete r.binned; });   // joining takes it out of the bin
     }
     await ui().goToPage(o.p);
     if (g !== gen) return;
-    showCard('answer', had ? had.name : '');
+    showCard('answer');
     try {
       const a = await R.rtcAnswer(o.s);
       if (g !== gen) { a.pc.close(); return; }
@@ -602,17 +682,16 @@
   }
 
   function wire() {
+    drawing = $('boot') ? $('boot').innerHTML.replaceAll('boot-mask', 'invite-mask') : '';
+    $('m-together').addEventListener('click', together);
+    $('invite-copy').addEventListener('click', () => { const v = live(); if (v && v.sent === 'yes') copyLink(v.code); });
     $('pair-close').addEventListener('click', cancel);
     $('pair-raw').addEventListener('click', () => {
       const r = document.createRange();
       r.selectNodeContents($('pair-raw'));
       const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
     });
-    $('pair-copy').addEventListener('click', async () => {
-      if (!pending || !pending.code) return;
-      try { await navigator.clipboard.writeText(linkFor(pending.code)); ui().toast('Link copied'); }
-      catch (e) { prompt('Copy this link', linkFor(pending.code)); }
-    });
+    $('pair-copy').addEventListener('click', () => { if (pending && pending.code) copyLink(pending.code); });
     $('pair-scan').addEventListener('click', () => openScan('Step 2 of 2'));
     $('scan-back').addEventListener('click', closeScan);
     $('scan-paste').addEventListener('click', pasteLink);
@@ -621,9 +700,10 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
 
   Object.assign(Q, {
-    startOffer, handleCode, cancel, linkFor, qrSvg, peers, full,
+    openTile, closeTile, handleCode, cancel, linkFor, qrSvg, peers, full,
     scan: () => openScan(pending && pending.role === 'offer' ? 'Step 2 of 2' : 'Step 1 of 2'),
     busy: () => !!pending,
-    link: () => (pending && pending.code ? linkFor(pending.code) : null),
+    relayDown(on) { down = on; },
+    forget() { inv = null; tile(); },
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -84,16 +84,19 @@
     $('pen-bar').style.background = C.show(p.c);
     const rec = P.current();
     if (rec) {
-      if ($('menu-rename').hidden) $('menu-name').textContent = rec.name;
-      $('menu-sub').textContent = peerCount ? 'Drawing together · ' + (peerCount + 1) + ' of 4' : edited(rec.edited);
-      document.title = rec.name + ' · Elaboramus';
-      $('c').setAttribute('aria-label', 'Drawing, ' + rec.name);
+      const name = M.pageName(rec);
+      $('menu-name').textContent = name || 'Name this page';
+      $('m-name').classList.toggle('unnamed', !name);
+      $('m-name').setAttribute('aria-label', name ? name + '. Change the name' : 'Name this page');
+      $('menu-sub').textContent = 'Drawing together · ' + (peerCount + 1) + ' of 4';
+      document.title = name ? name + ' · Elaboramus' : 'Elaboramus ' + boardName();
+      $('c').setAttribute('aria-label', name ? 'Drawing, ' + name : 'Drawing');
     }
     renderPeople();
   }
 
   // The people list in the page menu: you first (tap to set your name), then
-  // everyone connected. Leave session shows while the page is shared.
+  // everyone connected. Stop sharing shows while the page is shared.
   const initial = n => (Array.from(String(n || '?').trim())[0] || '?').toUpperCase();
   function person(name, label, tag) {
     const el = document.createElement(tag);
@@ -110,7 +113,7 @@
     if (!menuOpen()) return;
     const box = $('people');
     $('m-leave').hidden = !P.inSession();
-    box.hidden = !peerCount;
+    $('together').hidden = !peerCount;
     if (!peerCount) { box.replaceChildren(); return; }
     const me = person(P.deviceName(), 'You', 'button');
     me.type = 'button';
@@ -127,8 +130,9 @@
     refresh();
   }
   async function leaveSession() {
-    if (!confirm('Leave this session? You keep the page; Draw together joins again.')) return;
+    if (!confirm('Stop sharing on this device? You keep the page, and the others can go on drawing.')) return;
     closeMenu();
+    Elab.pair.forget();
     await P.leave();
   }
 
@@ -322,6 +326,13 @@
     openTapMenu(x, y);
   }
 
+  // Holding a finger still in Finger mode, or a right-click: the same menu.
+  function holdMenu(x, y) {
+    X.end();
+    holdSeen();
+    openTapMenu(x, y);
+  }
+
   function armLasso() { X.arm('lasso'); toast('Draw a loop to select'); }
   function armSpace(y) { X.arm('space', y); toast('Drag down to add space'); }
 
@@ -349,6 +360,14 @@
   // Shown once, after the first action on a device where fingers have touched the page.
   let touched = false;
   addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touched = true; }, true);
+  // Shown once, a few strokes into drawing with a finger.
+  let holdHinted = false, strokes = 0;
+  function holdSeen() { if (!holdHinted) { holdHinted = true; S.kvSet('holdHinted', true); } }
+  function maybeHoldHint() {
+    if (holdHinted || !touched || inputMode !== 'finger' || ++strokes < 6) return;
+    holdSeen();
+    toast('Hold a finger still to select or paste');
+  }
   function maybeUndoHint() {
     if (undoHinted || !touched) return;
     undoHinted = true;
@@ -488,11 +507,16 @@
       if (!has || rec.thumbKey !== thumbKeyFor(rec)) stale.push([rec, () => [img]]);
       const text = document.createElement('div');
       text.className = 'card-text';
-      const name = document.createElement('span');
-      name.className = 'name'; name.textContent = rec.name;
+      const named = M.pageName(rec);
+      a.setAttribute('aria-label', (named || 'Page') + (rec.edited ? ', ' + edited(rec.edited).replace(/^E/, 'e') : ''));
+      if (named) {
+        const name = document.createElement('span');
+        name.className = 'name'; name.textContent = named;
+        text.append(name);
+      }
       const when = document.createElement('span');
       when.className = 'when'; when.textContent = edited(rec.edited);
-      text.append(name, when);
+      text.append(when);
       a.append(th, text);
       frag.append(a);
     }
@@ -524,7 +548,7 @@
   async function newPage() {
     if (fresh) return;                 // a second tap while the first page opens
     const now = Date.now();
-    const rec = { id: M.newPageId(), name: 'Untitled', created: now, edited: now, clock: 0, view: null };
+    const rec = { id: M.newPageId(), name: '', created: now, edited: now, clock: 0, view: null };
     fresh = rec.id;
     try {
       await S.putPage(rec);
@@ -760,16 +784,16 @@
   const menuOpen = () => !$('menu').hidden;
   function openMenu() {
     closePanel(); closeEraser();
-    $('m-paste').disabled = !X.canPaste();
-    S.kvGet('clip').then(v => { X.loadClip(v); $('m-paste').disabled = !X.canPaste(); });
     $('menu').hidden = false;
     $('menu-btn').setAttribute('aria-expanded', 'true');
     $('menu-btn').classList.add('on');
     refresh();
+    Elab.pair.openTile();
   }
   function closeMenu() {
     if ($('menu-rename').hidden === false) finishRename(true);
     $('menu').hidden = true;
+    Elab.pair.closeTile();
     $('export-row').hidden = true;
     $('m-export').setAttribute('aria-expanded', 'false');
     $('menu-btn').setAttribute('aria-expanded', 'false');
@@ -780,8 +804,8 @@
     const rec = P.current();
     if (!rec) return;
     const inp = $('menu-rename');
-    inp.value = rec.name;
-    $('menu-name').hidden = true;
+    inp.value = M.pageName(rec);
+    $('m-name').hidden = true;
     inp.hidden = false;
     inp.focus();
     inp.select();
@@ -790,20 +814,10 @@
     const inp = $('menu-rename');
     if (inp.hidden) return;
     inp.hidden = true;
-    $('menu-name').hidden = false;
-    if (save && inp.value.trim() && P.current() && inp.value.trim() !== P.current().name) P.rename(inp.value);
+    $('m-name').hidden = false;
+    // An emptied name makes it a plain page again.
+    if (save && P.current() && inp.value.trim() !== M.pageName(P.current())) P.rename(inp.value);
     refresh();
-  }
-
-  async function deletePage() {
-    const rec = P.current();
-    if (!rec) return;
-    if (!confirm('Delete “' + rec.name + '”? This can’t be undone.')) return;
-    closeMenu();
-    const id = rec.id;
-    await P.close();
-    await S.deletePage(id);
-    location.hash = '#/';
   }
 
   function exportAs(kind) {
@@ -849,14 +863,9 @@
       if (menuOpen()) closeMenu();
       else { openMenu(); if (fromKeyboard(e)) $('menu').querySelector('a, button:not([disabled])').focus(); }
     });
-    tap($('m-rename'), startRename);
-    tap($('m-select'), () => { closeMenu(); armLasso(); });
-    tap($('m-together'), () => { closeMenu(); Elab.pair.startOffer(); });
-    tap($('m-scan'), () => { closeMenu(); Elab.pair.scan(); });
+    tap($('m-name'), startRename);
     tap($('m-leave'), leaveSession);
     tap($('join'), () => Elab.pair.scan());
-    tap($('m-paste'), () => { closeMenu(); X.paste(); });
-    tap($('m-space'), () => { closeMenu(); armSpace(); });
     for (const b of document.querySelectorAll('#sel-menu button')) tap(b, () => {
       const a = b.dataset.a;
       if (a === 'copy') { X.copy(); toast('Copied'); }
@@ -880,7 +889,6 @@
       $('m-export').setAttribute('aria-expanded', String(!row.hidden));
     });
     for (const b of document.querySelectorAll('#export-row button')) tap(b, () => exportAs(b.dataset.x));
-    tap($('m-delete'), deletePage);
     $('menu-rename').addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); finishRename(true); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishRename(false); }
@@ -931,7 +939,6 @@
     // Back in front: another tab may have copied meanwhile.
     const reloadClip = () => S.kvGet('clip').then(v => {
       X.loadClip(v);
-      $('m-paste').disabled = !X.canPaste();
       $('tap-menu').querySelector('[data-a=paste]').disabled = !X.canPaste();
     });
     addEventListener('focus', reloadClip);
@@ -985,8 +992,10 @@
     inputMode = (await S.kvGet('input')) === 'pencil' ? 'pencil' : 'finger';
     pencilPrompted = !!(await S.kvGet('pencilPrompted'));
     undoHinted = !!(await S.kvGet('undoHinted'));
+    holdHinted = !!(await S.kvGet('holdHinted'));
     installHinted = !!(await S.kvGet('installHinted'));
     X.loadClip(await S.kvGet('clip'));
+    Elab.pair.relayDown(!!(await S.kvGet('relayDown')));
     const nm = await S.kvGet('name');
     myName = typeof nm === 'string' ? nm : '';
     if (myName !== P.deviceName()) P.setMyName(myName);
@@ -1013,6 +1022,7 @@
     await loadSettings();
     setupSysUndo();
     P.onAction(maybeUndoHint);
+    P.onAction(maybeHoldHint);
     const first = route();
     offline();
     await first;
@@ -1028,9 +1038,9 @@
   window.Elab.ui = {
     tool: () => tool, pen, setTool,
     eraser: () => ({ mode: eraseMode, r: ERASE_SIZES[eraseSize].r }), selectPen, refresh, toast,
-    inputMode: () => inputMode, pencilSeen, fingerTap, undo, redo,
+    inputMode: () => inputMode, pencilSeen, fingerTap, holdMenu, undo, redo,
     selectionChanged: placeSelMenu,
-    peersChanged, goToPage,
+    peersChanged, goToPage, closeMenu,
     undoHintSeen() { if (!undoHinted) { undoHinted = true; S.kvSet('undoHinted', true); } },
   };
   boot().catch(e => console.error('Elaboramus: start-up failed', e)).then(booted);

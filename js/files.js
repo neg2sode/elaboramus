@@ -59,7 +59,12 @@
     for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
     return b;
   }
-  const fileName = (name, ext) => (name || 'Untitled').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 80) + ext;
+  // A page without a name is exported under the date and time.
+  const stamp = () => {
+    const d = new Date(), two = n => String(n).padStart(2, '0');
+    return 'Elaboramus ' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + '.' + two(d.getMinutes());
+  };
+  const fileName = (rec, ext) => (M.pageName(rec) || stamp()).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 80) + ext;
 
   // Share sheet on iPad and iPhone (Save to Files, AirDrop); a download elsewhere.
   // Everything before this runs synchronously, so the tap still counts as the gesture.
@@ -91,7 +96,7 @@
     const strokes = P.strokes(), h = pageHeight(strokes);
     const k = Math.min(2, Math.sqrt(16e6 / (M.PAGE_W * h)));       // stay under iOS's canvas size limit
     const url = C.renderRegion(strokes, k, 0, h).toDataURL('image/png');
-    return deliver(new Blob([dataUrlBytes(url)], { type: 'image/png' }), fileName(rec.name, '.png'));
+    return deliver(new Blob([dataUrlBytes(url)], { type: 'image/png' }), fileName(rec, '.png'));
   };
 
   F.exportPdf = function () {
@@ -105,14 +110,14 @@
       images.push({ w: c.width, h: c.height, data: dataUrlBytes(c.toDataURL('image/jpeg', 0.92)) });
       c.width = c.height = 0;
     }
-    return deliver(new Blob([buildPdf(images)], { type: 'application/pdf' }), fileName(rec.name, '.pdf'));
+    return deliver(new Blob([buildPdf(images)], { type: 'application/pdf' }), fileName(rec, '.pdf'));
   };
 
   F.exportJson = function () {
     const rec = P.current();
     if (!rec) return;
     const json = JSON.stringify(P.exportData());
-    return deliver(new Blob([json], { type: 'application/json' }), fileName(rec.name, '.elaboramus.json'));
+    return deliver(new Blob([json], { type: 'application/json' }), fileName(rec, '.elaboramus.json'));
   };
 
   // Import a .elaboramus.json. A page that is already on this device (same id)

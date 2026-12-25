@@ -73,7 +73,11 @@
     }, { passive: true });
     sc.addEventListener('wheel', wheel, { passive: false });
     for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, gesture, { passive: false });
-    sc.addEventListener('contextmenu', e => e.preventDefault());
+    // A right-click opens the menu that holding a finger still does.
+    sc.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') U().holdMenu(e.clientX, e.clientY);
+    });
     // Force Touch trackpad (Safari on a Mac): pressing harder draws wider, and
     // a force click doesn't open Look Up.
     sc.addEventListener('mousedown', e => { if (e.webkitForce > 0) { force = e.webkitForce; forceSeen = true; } });
@@ -103,7 +107,7 @@
     if (e.pointerType === 'pen') penSeen(e);
     if (e.pointerType === 'touch') down_.add(e.pointerId);
     if (e.pointerType === 'touch') return touchDown(e);
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType === 'mouse' && (e.button !== 0 || (e.ctrlKey && /Mac/.test(navigator.platform)))) return;
     if (e.pointerType === 'mouse' && forceSeen) force = 1;   // pointerdown comes before mousedown
     if (drawId !== null && drawType !== 'touch') {
       // There is one Pencil: a new touch of it means the last one's lift never
@@ -173,6 +177,16 @@
         hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
         drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
         P().down(pagePoint(e), false);
+        // Held still, it wasn't a dot: the menu opens there instead.
+        clearTimeout(longT);
+        const held = e.pointerId;
+        longT = setTimeout(() => {
+          if (drawId !== held || !tap || tap.n !== 1 || tap.moved) return;
+          P().cancel();
+          drawId = null; drawType = ''; tap = null;
+          touches.delete(held);
+          U().holdMenu(t.x, t.y);
+        }, LONG_MS);
         return;
       }
       clearTimeout(longT);
@@ -323,6 +337,7 @@
     if (e.pointerId === drawId) {
       drawId = null; drawType = '';
       touches.delete(e.pointerId);
+      clearTimeout(longT);
       tap = null;
       if (e.type === 'pointercancel') P().cancel(); else P().up();
       return;

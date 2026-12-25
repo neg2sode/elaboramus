@@ -345,7 +345,10 @@ test('export: other files are refused with a short message', () => {
   assert.throws(() => M.parseExport({ format: 'elaboramus', v: 1, page: { id: '../x' } }), /isn’t an Elaboramus page/);
   const d = M.parseExport({ format: 'elaboramus', v: 1, page: { id: 'k3j4h5g6f7', name: '  ' },
     strokes: [S('a:1', 1), { id: 'bad', t: 1, c: 'red', w: 1, p: [1, 2, 3] }, S('a:2', 2, { p: [1, 2] })], gone: [['a:9', 5], ['x', 'y']] });
-  assert.equal(d.page.name, 'Untitled');
+  assert.equal(d.page.name, '');
+  assert.equal(M.pageName({ name: 'Untitled' }), '', 'the old default is no name');
+  assert.equal(M.pageName({ name: ' Bridge study ' }), 'Bridge study');
+  assert.equal(M.pageName(null), '');
   assert.deepEqual(d.strokes.map(s => s.id), ['a:1']);
   assert.deepEqual(d.gone, [['a:9', 5]]);
 });

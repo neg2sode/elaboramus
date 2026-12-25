@@ -694,7 +694,13 @@
 
   // ---------- export and import (.elaboramus.json) ----------
   const FORMAT = 'elaboramus';
-  const pageFields = r => ({ id: r.id, name: r.name, created: r.created, edited: r.edited, clock: r.clock || 0 });
+  // Pages have no name unless someone gives them one. Older versions called
+  // every page "Untitled", and a joined one "Shared page": those count as none.
+  const pageName = r => {
+    const n = r && typeof r.name === 'string' ? r.name.trim().slice(0, 200) : '';
+    return n === 'Untitled' || n === 'Shared page' ? '' : n;
+  };
+  const pageFields = r => ({ id: r.id, name: pageName(r), created: r.created, edited: r.edited, clock: r.clock || 0 });
 
   function exportPage(rec, sh) {
     return {
@@ -726,7 +732,7 @@
     const now = Date.now();
     const page = {
       id: p.id,
-      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 200) : 'Untitled',
+      name: pageName(p),
       created: isNum(p.created) ? p.created : now,
       edited: isNum(p.edited) ? p.edited : now,
       clock: Number.isInteger(p.clock) ? p.clock : 0,
@@ -736,7 +742,7 @@
 
   const M = {
     PAGE_W,
-    exportPage, parseExport,
+    exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, smoother, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
     sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick,

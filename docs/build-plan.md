@@ -76,7 +76,7 @@ Build alone-on-one-device first, then sync without a network, then real connecti
 Elaboramus is useful as it is (owner, Dec 7, 2026). Improvements now come in two rounds:
 
 1. **Core drawing** (Dec 7, 2026, done and tested by the owner on iPad): lower latency (immediate tip, prediction), Pencil lines without bumps or kinks (input smoothing), finer curves, smooth pinch (once per frame, dead zones, Safari's own pinch ignored), faster scrolling (shifting drawn pixels), palm rejection near the Pencil, and a clipboard that works across pages, tabs and reloads. Details in `design-spec.md`, How drawing feels.
-2. **UI** (under way). **Home is done** (Dec 22, 2026): the bin (`js/bin.js`), one New page card, first in the grid, thumbnails of the view a page was left at, and zooming between Home and a page; see `design-spec.md`, Home and The bin. Still open: whether Delete page in the page menu should use the bin too (the owner said to leave the page menu for now). Ideas so far: several pages open as tabs inside Elaboramus instead of Safari tabs. The iPhone layout (milestone 8) waits for this round.
+2. **UI** (under way). **Home is done** (Dec 22, 2026): the bin (`js/bin.js`), one New page card, first in the grid, thumbnails of the view a page was left at, and zooming between Home and a page; see `design-spec.md`, Home and The bin. Ideas so far: several pages open as tabs inside Elaboramus instead of Safari tabs. The iPhone layout (milestone 8) waits for this round.
 
 ## Tests and on-device checks
 

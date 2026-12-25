@@ -11,7 +11,7 @@ The name is Latin for "we work it out".
 **Design rules**
 
 1. **The ink is the only colour.** Everything around the drawing is greyscale: toolbars, panels, selection, status, avatars. Selected and "on" states are shown by lightness alone (brighter white in dark mode, near-black in light mode), never by a hue.
-2. **Red is the one exception**, used only for destructive actions: Delete selection, Delete page, Empty bin, Leave session.
+2. **Red is the one exception**, used only for destructive actions: Delete selection, Empty bin, Stop sharing.
 3. **Nothing distracts from the drawing.** No notification badges or counts; status is a quiet grey dot. The page background is a flat colour with no ruling, grid or dots.
 4. **Fewer buttons.** The drawing toolbar has three buttons. Settings sit behind a second tap on the thing already selected ("tap to choose, tap again to adjust").
 5. **Follow the system.** Light and dark follow the device setting. Native controls are used where Safari offers them: the iOS colour picker, switches, sliders.
@@ -77,12 +77,16 @@ The toolbar stays as it is while drawing: no dimming or fading (owner, Dec 4, 20
 
 **Page menu:**
 
-- All pages (back to Home)
-- Page name and "Drawing together · 2 of 4"
-- People, while anyone is connected: a grey circle with an initial and a name per person, You first. Tap You to change the name others see (per device; the device type until then)
-- Draw together (the card with the 6-digit code, its QR code and Copy link; it closes when someone joins) and Scan a code. The design board's invite QR inside the menu became this card (milestone 7)
-- Select, Paste, Add space
-- Rename, Export… (PNG, PDF, JSON), Delete page (red, with a confirmation), Leave session (red, with a confirmation; shown while the page is shared)
+- **Leave** (back to Home): a wide button at the top, in the same type and style as Home's buttons. In user interviews people didn't find the old All pages row
+- While anyone is connected: "Drawing together · 2 of 4" and the people, a grey circle with an initial and a name per person, You first. Tap You to change the name others see (per device; the device type until then)
+- **The page's QR code**, with the 6 digits and Copy link, made as the menu opens. Until the invitation is on the relay, the loading stroke draws in its place: a code on screen always works. Sending waits 0.6 s, so opening the menu just to leave shares nothing. The menu stays open as people join, until the page is full. The code lasts 10 minutes. After Stop sharing, a Draw together button takes its place, so only a tap shares that page again. If the relay fails once, the menu shows only that button from then on (no message, no loading), until a tap on it gets through; a tap that doesn't opens the pairing fallback
+- Name this page (plain grey text; tap to type, empty it to remove the name), Export… (PNG, PDF, JSON), Stop sharing (red, with a confirmation; shown once someone has joined)
+
+Select, Paste and Add space are not here: they belong where you point (Fingers, below).
+
+There is no Delete here: pages go to the bin only from Home. Scan a code is only on Home, under Join.
+
+**Names.** A page has no name unless someone gives it one, and "Untitled" is never shown: people know a page by what is on it, and write titles by hand. A name shows on the Home card, in the bin, in the browser tab and on exported files (otherwise the date and time).
 
 The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z, or the system undo workaround; clearing is Select all + Delete (milestone 4).
 
@@ -101,11 +105,10 @@ The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z
 - **Inside:** the last three pages stick out of the top. Pressing the bin opens a panel above it, newest first; pressing a page puts it back. With a mouse, a round return arrow floats over the page under the pointer (or the one with keyboard focus); on touch there is no arrow. Beside the title, in small grey text: "Tap one to put it back" ("Click one…" with a mouse).
 - **Gone:** Empty bin… turns into the question in the same place ("All 3, gone for good?", Keep / Empty bin). It never empties itself.
 - A page in the bin doesn't open from a link. Joining or importing it takes it out. Another tab that has it open returns to Home.
-- Delete page in the page menu still deletes at once, after its confirmation.
 
 **Partner presence:** while someone draws, a small grey name tag (`raised` background, `sub` text) follows their pen tip and fades about 1 s after they lift it.
 
-**Pairing fallback screens:** a centred card with a large QR code, the page name, two numbered steps and Copy link / Scan their code; then a full-screen camera with corner brackets and "Point at the code on the other device". Pairing copy says "device", not "iPad" (owner, Dec 7, 2026). Shown only when the relay is unreachable.
+**Pairing fallback screens:** a centred card with a large QR code, two numbered steps and Copy link / Scan their code; then a full-screen camera with corner brackets and "Point at the code on the other device". Pairing copy says "device", not "iPad" (owner, Dec 7, 2026). Shown only when the relay is unreachable.
 
 ## Pens and colours
 
@@ -133,12 +136,13 @@ Pointer Events tell input apart: `pointerType` is `"pen"` for Apple Pencil, `"to
 | One-finger drag | Draws | Scrolls |
 | Two-finger drag | Scrolls | Scrolls |
 | Two-finger tap | Undo | Undo |
-| One-finger tap | Draws a dot | Opens the finger tap menu (Select, Select all, Paste, Insert space) |
+| One-finger tap | Draws a dot | Opens the finger tap menu (Select, Select all, Paste, Add space) |
+| Hold still | Opens the same menu there (0.5 s) | Lasso |
 | Long-press, then drag | Draws | Lasso |
 | Two-finger pinch | Zooms (1× to 6×) | Zooms (1× to 6×) |
 | Three-finger swipe left / right | System undo / redo, if the workaround holds | Same |
 
-- **Selecting in Finger mode:** Select in the page menu turns the next drag into a lasso.
+- **Selecting in Finger mode:** hold a finger still, then Select; the next drag is a lasso. A one-time toast says so after a few strokes. With a mouse, a right-click opens the same menu.
 - **After a lasso:** a menu offers Copy, Duplicate, Colour (the six colour slots) and Delete (red). Dragging inside the loop moves the strokes; tapping outside ends the selection. No hint line under the loop. Select and Add space show a short toast when chosen ("Draw a loop to select", "Drag down to add space").
 - **Keyboard:** ⌘A select all, ⌘C copy, ⌘X cut, ⌘V paste, ⌘D duplicate, Delete removes the selection, Esc ends it.
 - **First Apple Pencil seen:** show a one-time prompt, "Apple Pencil detected. Use it for drawing and fingers for scrolling?" with Switch and Not now.
