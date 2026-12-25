@@ -186,6 +186,18 @@
     schedule();
   }
 
+  // Strokes (a set of ids) that the scribble under way would rub out: they
+  // show faint, and so does the scribble, which goes with them. Null for none.
+  const FAINT = 0.22, FAINT_LIVE = 0.45;
+  let faint = null;
+  function setFaint(ids) {
+    if (!ids && !faint) return;
+    if (ids && faint && ids.size === faint.size && [...ids].every(id => faint.has(id))) return;
+    faint = ids;
+    if (live) lwrap.style.opacity = String(alphaOf(show(live.c)) * (ids ? FAINT_LIVE : 1));
+    invalidate();
+  }
+
   // Live strokes from elsewhere (another tab now, other people later).
   // With `fade`, a removed stroke leaves its name tag for about a second.
   function setOther(id, st, fade) {
@@ -277,7 +289,7 @@
 
   // Draw a finished stroke on g, at its opacity.
   function drawStroke(g, st) {
-    const col = show(st.c), a = alphaOf(col);
+    const col = show(st.c), a = alphaOf(col) * (faint && g === ctx && faint.has(st.id) ? FAINT : 1);
     const sp = strokePath(st);
     if (a >= 0.999) { paint(g, sp, col.slice(0, 7)); return; }
     const was = g.globalAlpha;
@@ -671,7 +683,7 @@
     scroll: () => ({ x: vx, y: vy }),
     hold,
     onFrame: fn => frameHooks.push(fn),
-    setList, appended, setLive, paintLive, setTip, setOther, clearOthers, setOverlay,
+    setList, appended, setLive, setFaint, paintLive, setTip, setOther, clearOthers, setOverlay,
     setEraser(e) { eraser = e; invalidate(); },
     onRender: fn => renderHooks.push(fn),
     renderRegion, inkBottom, thumbnail, thumbKey, snapshot, viewBox,

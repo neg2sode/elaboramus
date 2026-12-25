@@ -241,6 +241,7 @@
     lastRaw = smooth({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
     lastPr = pen.pr ? q.pr : 0.5;
     cur = { id: M.strokeId(client, seq++), c: pen.c, w: pen.w, pr: pen.pr, p: [q.x, q.y, lastPr] };
+    curT = [q.t || 0]; hintAt = 0;
     C.setLive(cur);
     const begin = { type: 'begin', page: rec.id, id: cur.id, c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
     S.announce(begin);
@@ -258,7 +259,9 @@
     if (L < MIN_STEP / C.scale()) return;
     lastPr = cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w, 1 / C.scale()) : 0.5;
     p.push(a.x, a.y, lastPr);
+    curT.push(q.t || 0);
     C.paintLive();
+    hint();
     if (!sendT) sendT = setTimeout(sendPoints, 40);
   }
 
@@ -278,6 +281,7 @@
 
   function up() {
     if (cur) {
+      faint([]);
       // The stroke ends exactly where the pen lifted (smoothing trails a
       // little), reaching it along the smoother's tail.
       const p = cur.p;
@@ -289,9 +293,19 @@
       }
       if (cur.pr) M.settleEnd(p, END_RUN / C.scale());
       lastRaw = null;
+      const rubbed = rubs(cur);
+      if (rubbed.length) {
+        // A scribble: it goes, along with what it was drawn over.
+        const box = M.bbox(cur);
+        cancel();
+        edit(rubbed.map(s => [s, null]));
+        scribble = { entry: undoSt[undoSt.length - 1], box };
+        return;
+      }
       clearTimeout(sendT); sendT = 0;
       sendPoints();
       const s = { id: cur.id, t: clk.next(), c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
+      drawn.set(s.id, Date.now());
       cur = null;
       C.setLive(null);
       const ch = M.change();
@@ -303,7 +317,11 @@
       const pairs = [];
       for (const e of erasing.values()) {
         pairs.push([e.s, null]);
-        for (const piece of e.pieces) pairs.push([null, { id: M.strokeId(client, seq++), c: piece.c, w: piece.w, p: piece.p }]);
+        for (const piece of e.pieces) {
+          const id = M.strokeId(client, seq++);
+          if (drawn.has(e.s.id)) drawn.set(id, drawn.get(e.s.id));
+          pairs.push([null, { id, c: piece.c, w: piece.w, p: piece.p }]);
+        }
       }
       erasing = null; lastQ = null;
       C.setEraser(null);
@@ -311,10 +329,51 @@
     }
   }
 
+  // Scribble to erase (model.js, scribbled). It reaches what was just written
+  // here: the last minute of writing, counted back from the latest stroke still
+  // on the page, so a pause to think doesn't use it up. Undone, it was meant as
+  // ink: for a minute, one just like it stays. A see-through pen is a highlighter.
+  const WARY_MS = 60000, JUST_MS = 60000;
+  const drawn = new Map();              // id -> when it was drawn, on this device since the app opened
+  function justWritten() {
+    let latest = 0;
+    for (const [id, at] of drawn) if (at > latest && sh.strokes.has(id)) latest = at;
+    return id => drawn.has(id) && drawn.get(id) >= latest - JUST_MS;
+  }
+  function alike(a, b) {
+    const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+    const area = q => (q[2] - q[0]) * (q[3] - q[1]);
+    return w > 0 && h > 0 && w * h > 0.7 * (area(a) + area(b) - w * h);
+  }
+  const HINT_MS = 50;
+  let curT = [], hintAt = 0, hintT = 0, scribble = null, wary = null;
+  // An extra on top of drawing: if it ever fails, the stroke is still kept.
+  const extra = (fn, other) => { try { return fn(); } catch (e) { console.error('Elaboramus: scribble', e); return other; } };
+  const faint = l => extra(() => C.setFaint(l.length ? new Set(l.map(s => s.id)) : null));
+  const rubs = st => extra(() => rubbedBy(st), []);
+  function rubbedBy(st) {
+    if (Number.parseInt(M.toHex8(st.c).slice(7), 16) < 230) return [];
+    if (wary && Date.now() < wary.until && alike(M.bbox(st), wary.box)) return [];
+    return M.scribbled(st.p, list, 1 / C.scale(), curT, justWritten()).map(id => sh.strokes.get(id)).filter(Boolean);
+  }
+
+  // While scribbling, what would go if the pen lifted now shows faint. Looked at
+  // every 50 ms, less often if that takes long.
+  function hint() {
+    clearTimeout(hintT);
+    const now = performance.now();
+    if (!cur) return;
+    if (now < hintAt) { hintT = setTimeout(hint, hintAt - now); return; }     // the last look isn't skipped
+    const r = rubs(cur);
+    faint(r);
+    hintAt = now + Math.max(HINT_MS, 8 * (performance.now() - now));
+  }
+
   // Drop the gesture in progress without a trace: a finger that turned out to
   // be the start of a two-finger gesture, or a palm that touched before the Pencil.
   function cancel() {
     clearTimeout(sendT); sendT = 0;
+    faint([]);
     if (cur) {
       if (rec) S.announce({ type: 'cancel', page: rec.id, id: cur.id });
       if (session) session.live({ type: 'cancel', id: cur.id });
@@ -443,6 +502,7 @@
   function undo() {
     if (!rec || busy() || !undoSt.length) return;
     const e = undoSt.pop();
+    if (scribble && scribble.entry === e) wary = { box: scribble.box, until: Date.now() + WARY_MS };
     const ch = M.change();
     M.applyPairs(sh, pairsOf(e), true, clk.next(), ch);
     commit(ch);

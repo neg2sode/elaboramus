@@ -79,7 +79,7 @@ html, body {
 /* ---------- the page ---------- */
 #c, #live, #tip { position: fixed; left: 0; top: 0; display: block; }
 #c { will-change: transform; }   /* moved by a few px between scroll redraws (canvas.js) */
-#live-ink { pointer-events: none; }
+#live-ink { position: fixed; inset: 0; pointer-events: none; }   /* without a size, Safari ignores its opacity */
 /* Around each cluster of a selection: dashes on the move (select.js) */
 #outline { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke-linejoin: round; }
 #outline .under { stroke: var(--page); stroke-width: 4; opacity: .8; }
@@ -300,13 +300,14 @@ body.carrying, body.carrying * { cursor: grabbing !important; }
 #invite[hidden], #invite-line[hidden], #invite-qr[hidden], #m-together[hidden] { display: none; }
 #invite-qr { width: 184px; height: 184px; box-sizing: border-box; padding: 12px; border-radius: 20px; background: var(--qr-soft); }
 #invite-qr svg { display: block; width: 100%; height: 100%; }
-#invite-qr:not(.loading) svg { animation: boot-in .25s; }
-.drawing { animation: boot-in .2s .3s both; }
-.drawing mask path { stroke-dasharray: 1 1.2; animation: draw 1.8s .3s cubic-bezier(.5, 0, .3, 1) infinite both; }
-@keyframes draw { 0% { stroke-dashoffset: 1.1; } 50%, 60% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1.1; } }
-/* Until the code works: the loading stroke in its place, and room for the digits. */
-#invite-qr.loading { background: none; padding: 42px; color: var(--sub); }
-#invite-qr.loading + #invite-line { visibility: hidden; }
+/* Until the code works it is out of focus and faint, too soft to scan, with room
+   for the digits; then it comes into focus. Nothing changes place or size. */
+#invite-qr { transition: opacity .45s ease-out; }
+#invite-qr svg { transition: filter .45s ease-out; }
+#invite-line { transition: opacity .45s ease-out; }
+#invite-qr.loading { opacity: .3; }
+#invite-qr.loading svg { filter: blur(7px); }
+#invite-qr.loading + #invite-line { opacity: 0; visibility: hidden; }
 #invite-line { display: flex; align-items: center; gap: 4px; }
 #invite-code {
   font-size: 20px; font-weight: 600; letter-spacing: .04em; font-variant-numeric: tabular-nums;
@@ -591,5 +592,6 @@ body.at-home #eraser-panel { display: none; }
 }
 .pair-actions button.primary:focus-visible { outline-color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
+  #invite-qr, #invite-qr svg, #invite-line { transition: none; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }

@@ -347,7 +347,7 @@
   // so opening the menu just to leave shares nothing. A code stays for its 10
   // minutes and works for everyone who joins. After Stop sharing, a button
   // takes its place: only a tap shares that page again.
-  const SEND_MS = 600;
+  const SEND_MS = 300;
   // Once the relay has failed, the menu only offers the button, until a tap on
   // it gets through again (kept per device).
   let down = false;
@@ -361,8 +361,6 @@
   let sendT = 0;
   const live = () => { const r = P.current(); return inv && r && inv.page === r.id ? inv : null; };
   const menuOpen = () => !$('menu').hidden;
-  // The icon's stroke, drawing itself while there is no code yet (app.css).
-  const drawing = '<svg class="drawing" viewBox="0 0 100 100" aria-hidden="true"><mask id="invite-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><path d="M24 68C30 18 64 98 76 32" pathLength="1" fill="none" stroke="#fff" stroke-width="14"/></mask><path mask="url(#invite-mask)" fill="currentColor" d="M25.5 68.2L26.8 62.8L28.3 58.8L29.9 56.2L31.4 54.8L32.6 54.4L33.5 54.5L34.6 54.8L36.1 55.4L38.0 56.4L40.3 57.6L42.8 59.0L45.5 60.5L48.4 61.8L51.5 63.0L54.8 63.8L58.4 64.1L62.0 63.5L65.5 62.0L68.5 59.4L71.0 56.0L73.1 51.7L74.8 46.4L76.3 40.0L77.5 32.3A1.5 1.5 0 0 0 74.5 31.7L72.5 39.0L70.3 44.8L68.0 49.2L65.8 52.2L63.7 54.0L61.8 54.9L60.2 55.2L58.7 55.0L56.9 54.6L54.8 53.8L52.5 52.8L50.0 51.5L47.4 50.2L44.7 48.9L41.8 47.7L38.8 46.8L35.7 46.3L32.4 46.6L29.3 47.9L26.8 50.3L25.0 53.4L23.8 57.3L23.0 62.0L22.5 67.8A1.5 1.5 0 0 0 25.5 68.2Z"/></svg>';
 
   // A softer QR code: the same squares, with corners rounded where nothing
   // touches them, and round finder rings.
@@ -403,18 +401,24 @@
     $('m-together').setAttribute('aria-busy', String(waits));
     qr.classList.toggle('loading', !ready);
     qr.setAttribute('aria-label', ready ? 'QR code to join this page' : 'Getting a code');
-    const shows = ready ? v.code : 'loading';
-    if (!v || qr.dataset.shows === shows) return;
-    qr.dataset.shows = shows;
-    qr.innerHTML = ready ? softQr(linkFor(v.code)) : drawing;
-    $('invite-code').textContent = ready ? v.code.slice(0, 3) + ' ' + v.code.slice(3) : '';
+    // Drawn at once, out of focus until it works (app.css).
+    if (!v || qr.dataset.shows === v.code) return;
+    qr.dataset.shows = v.code;
+    qr.innerHTML = softQr(linkFor(v.code));
+    $('invite-code').textContent = v.code.slice(0, 3) + ' ' + v.code.slice(3);
+  }
+  // The slow part that needs no network, the key, is made straight away.
+  function newInvite(rec) {
+    const code = L.newCode(), keys = L.derive(code);
+    keys.catch(() => {});                 // send() deals with it
+    return { page: rec.id, code, keys, sent: '' };
   }
   // The menu opens, and closes.
   function openTile() {
     const rec = P.current();
     if (!rec) return;
     here = P.peers().length;
-    if (!live() && !rec.left && !down) inv = { page: rec.id, code: L.newCode(), sent: '' };
+    if (!live() && !rec.left && !down) inv = newInvite(rec);
     tile();
     clearTimeout(sendT);
     if (live() && !inv.sent && here < 3) sendT = setTimeout(() => send(false), SEND_MS);
@@ -429,7 +433,7 @@
     try {
       const secret = await P.share();
       if (inv !== mine) return;
-      const { channel, key } = await L.derive(mine.code);
+      const { channel, key } = await mine.keys;
       const note = await L.seal(key, { k: 'invite', p: rec.id, s: secret, n: M.pageName(rec), at: Date.now() });
       if (inv !== mine) return;
       await L.post(channel, note);
@@ -461,7 +465,7 @@
     const rec = P.current();
     if (!rec) return;
     if (live()) return;                   // already on its way
-    inv = { page: rec.id, code: L.newCode(), sent: '', asked: true };
+    inv = { ...newInvite(rec), asked: true };
     progress(0.02, 0);
     void $('m-together').offsetWidth;
     progress(calm() ? 0.1 : 0.65, 4000);

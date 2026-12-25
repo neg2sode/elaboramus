@@ -563,3 +563,130 @@ test('clusters: a word shares an outline, writing further apart gets its own', (
   // Paragraph lines belong together.
   assert.equal(M.clusters([...line(100, 100, 8), ...line(100, 136, 8)], 10).length, 1);
 });
+
+// ---------- scribble to erase ----------
+// A hand-like path through corners: points every 4 units, with a little wobble.
+let wob = 0;
+const path = (corners, amp = 0.8) => {
+  const p = [];
+  for (let i = 1; i < corners.length; i++) {
+    const [ax, ay] = corners[i - 1], [bx, by] = corners[i], n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 4));
+    for (let k = i > 1 ? 1 : 0; k <= n; k++) { wob += 1.7; p.push(ax + (bx - ax) * k / n + amp * Math.sin(wob), ay + (by - ay) * k / n + amp * Math.cos(wob * 1.3), 0.5); }
+  }
+  return p;
+};
+let sid = 0;
+const ink = (corners, amp) => ({ id: 'x:' + (++sid), t: 1, c: '#1d1d1fff', w: 2.2, p: path(corners, amp) });
+const curve = (f, a, b, n = 60) => Array.from({ length: n + 1 }, (_, i) => f(a + (b - a) * i / n));
+const ring = (x, y, r, ry = r) => ink(curve(t => [x + r * Math.cos(t), y + ry * Math.sin(t)], 0, 6.3), 0.3);
+// Up and down between y0 and y1 while going from x0 to x1; or side to side.
+const updown = (x0, x1, y0, y1, n) => path(Array.from({ length: n + 1 }, (_, i) => [x0 + (x1 - x0) * i / n, i % 2 ? y1 : y0]));
+const sideways = (x0, x1, y0, y1, n) => path(Array.from({ length: n + 1 }, (_, i) => [i % 2 ? x1 : x0, y0 + (y1 - y0) * i / n]));
+// "hello"-like writing at (x, y): stems, bowls and a dot, 100 wide and 40 tall.
+const word = (x, y) => [ink([[x, y], [x, y + 40]]), ink(curve(t => [x + 10 - 10 * Math.cos(t), y + 30 - 10 * Math.sin(t)], 0, 3.1)), ring(x + 38, y + 30, 10),
+  ink([[x + 60, y], [x + 60, y + 40]]), { id: 'x:' + (++sid), t: 1, c: '#000000ff', w: 2.2, p: [x + 75, y + 12, 0.5] }, ink([[x + 75, y + 20], [x + 75, y + 40]]), ring(x + 95, y + 30, 9)];
+const times = (p, ms) => Array.from({ length: p.length / 3 }, (_, i) => ms * i / (p.length / 3 - 1));
+const rub = (p, strokes, ms = 700, unit = 1) => M.scribbled(p, strokes, unit, times(p, ms)).sort();
+const ids = l => l.map(s => s.id).sort();
+
+test('scribble: a zigzag over a word takes the whole word, whichever way it swings, and nothing beside it', () => {
+  const w = word(100, 100), others = [...word(100, 170), ...word(260, 100), ...word(100, 30)];
+  assert.deepEqual(rub(updown(92, 212, 96, 146, 14), [...w, ...others]), ids(w));
+  assert.deepEqual(rub(sideways(90, 214, 102, 140, 7), [...w, ...others]), ids(w));
+  // slanted, as a hand does it
+  const slant = path(Array.from({ length: 15 }, (_, i) => [90 + i * 8 + (i % 2 ? -8 : 14), i % 2 ? 148 : 94]));
+  assert.deepEqual(rub(slant, [...w, ...others]), ids(w));
+});
+
+test('scribble: one letter, a dot, a short line; and the same when zoomed out', () => {
+  const o = ring(100, 100, 9), line = ink([[80, 200], [120, 200]]);
+  assert.deepEqual(rub(updown(85, 115, 84, 116, 7), [o, line]), [o.id]);
+  assert.deepEqual(rub(updown(76, 124, 186, 214, 8), [o, line]), [line.id]);
+  const w = word(100, 100);
+  assert.deepEqual(rub(updown(92, 212, 96, 146, 14), w, 700, 2), ids(w));
+});
+
+test('scribble: writing is never one, even on top of other ink', () => {
+  const w = word(100, 100);
+  assert.deepEqual(rub(path([[205, 100], [220, 140], [235, 100], [250, 140], [265, 100]]), w), []);                      // w, next to it
+  assert.deepEqual(rub(path([[95, 100], [120, 140], [140, 100]]), w), []);                                             // v
+  assert.deepEqual(rub(updown(90, 210, 105, 135, 6), w), []);                                                          // a wide wave
+  assert.deepEqual(rub(updown(92, 212, 96, 146, 14), w, 9000), []);                                                    // slowly
+});
+
+test('scribble: shading stays', () => {
+  const box = ink([[100, 100], [200, 100], [200, 180], [100, 180], [100, 100]]), label = ring(150, 140, 10);
+  assert.deepEqual(rub(updown(104, 196, 103, 177, 20), [box, label]), []);          // inside an outline, over its label
+  assert.deepEqual(rub(updown(104, 196, 103, 177, 20), [box]), []);
+  const arc = ink(curve(t => [100 + t * 40, 180 - 70 * Math.sin(t)], 0, 3.14)), axis = ink([[80, 180], [250, 180]]);
+  const under = path(Array.from({ length: 21 }, (_, i) => { const t = 0.3 + i * 0.125; return [100 + t * 40, i % 2 ? 178 : 183 - 70 * Math.sin(t)]; }));
+  assert.deepEqual(rub(under, [arc, axis]), []);                                    // under a curve
+  const first = { id: 'x:first', t: 1, c: '#1d1d1fff', w: 2.2, p: updown(300, 400, 100, 160, 20) };
+  assert.deepEqual(rub(sideways(300, 400, 100, 160, 14), [first]), []);              // across earlier shading
+});
+
+test('scribble: a quick wave along an axis, and going over a line to make it bolder, stay', () => {
+  const axis = ink([[60, 140], [320, 140]]);
+  assert.deepEqual(rub(updown(100, 280, 105, 175, 16), [axis]), []);
+  const line = ink([[100, 100], [200, 100]]);
+  assert.deepEqual(rub(sideways(100, 200, 99, 101, 8), [line]), []);
+});
+
+test('scribble: a long stroke it only covers part of stays', () => {
+  const long = ink([[100, 170], [600, 170]]), w = word(100, 100);
+  assert.deepEqual(rub(updown(92, 212, 96, 146, 14), [...w, long]), ids(w));
+  assert.deepEqual(rub(updown(300, 360, 150, 215, 8), [ink(curve(t => [100 + t, 180 + 0.0005 * t * t], 0, 500))]), []);
+});
+
+test('scribble: resting at the end, to look at the hint, does not call it off', () => {
+  const w = word(100, 100), p = updown(92, 212, 96, 146, 14), t = times(p, 700), n = p.length;
+  for (let i = 0; i < 200; i++) { p.push(p[n - 3] + Math.sin(i), p[n - 2] + Math.cos(i), 0.5); t.push(700 + i * 20); }
+  assert.deepEqual(M.scribbled(p, w, 1, t).sort(), ids(w));
+});
+
+test('scribble: the hint never shows part way through shading or a wave, and only grows over a word', () => {
+  const part = (p, strokes, ms) => {
+    const t = times(p, ms), out = [];
+    for (let n = 6; n <= p.length / 3; n += 2) out.push(M.scribbled(p.slice(0, n * 3), strokes, 1, t).length);
+    return out;
+  };
+  const box = ink([[100, 100], [200, 100], [200, 180], [100, 180], [100, 100]]);
+  assert.equal(Math.max(...part(updown(104, 196, 103, 177, 20), [box, ring(150, 140, 10)], 1500)), 0);
+  assert.equal(Math.max(...part(updown(100, 280, 105, 175, 16), [ink([[60, 140], [320, 140]])], 1000)), 0);
+  const seen = part(updown(92, 212, 96, 146, 14), word(100, 100), 700);
+  assert.equal(seen[seen.length - 1], 7);
+  seen.forEach((n, i) => assert.ok(!i || n >= seen[i - 1] - 1, 'flickers: ' + seen));
+});
+
+test('scribble: a quick, rough one is enough', () => {
+  const w = word(100, 100), after = word(230, 100), all = [...w, ...after];
+  assert.deepEqual(rub(updown(96, 208, 98, 142, 6).slice(0, -30), [...w]), ids(w));                                    // few, wide swings
+  assert.deepEqual(rub(sideways(92, 212, 108, 138, 4), all), ids(w));                                                // back and forth twice
+  assert.deepEqual(rub(path(curve(t => [98 + t * 5 + 9 * Math.cos(t), 120 + 24 * Math.sin(t)], 0, 22, 120)), all), ids(w)); // loops
+  assert.deepEqual(rub(sideways(92, 212, 118, 140, 5), all), ids(w));                                                // the lower half
+});
+
+test('scribble: only strokes it may take go, and the others still show it is shading', () => {
+  const w = word(100, 100), old = new Set([w[0].id, w[2].id]);
+  assert.deepEqual(M.scribbled(updown(92, 212, 96, 146, 14), w, 1, times(updown(92, 212, 96, 146, 14), 700), id => !old.has(id)).sort(), ids(w.filter(s => !old.has(s.id))));
+  const box = ink([[100, 100], [200, 100], [200, 180], [100, 180], [100, 100]]), label = ring(150, 140, 10), p = updown(104, 196, 103, 177, 20);
+  assert.deepEqual(M.scribbled(p, [box, label], 1, times(p, 900), id => id === label.id), []);
+});
+
+test('scribble: a graph over axes drawn in one stroke stays', () => {
+  const axes = ink([[80, 60], [80, 140], [320, 140]]);
+  assert.deepEqual(rub(updown(90, 300, 100, 180, 8), [axes]), []);
+});
+
+test('scribble: writing on, letter after letter, never takes the letters before', () => {
+  // Zigzag letters set tight against, and a little into, an o, an l and a dot.
+  for (const gap of [4, 0, -3]) for (const [n, wide] of [[4, 28], [6, 40], [8, 50]]) {
+    const o = ring(100, 120, 10), l = ink([[80, 90], [80, 130]]), dot = { id: 'x:dot', t: 1, c: '#000000ff', w: 2.2, p: [108, 104, 0.5] };
+    const letters = updown(110 + gap, 110 + gap + wide, 110, 130, n);
+    assert.deepEqual(rub(letters, [o, l, dot], 500), [], `gap ${gap}, ${n} swings`);
+  }
+  // = then a slash, a hat over a wide letter, a line under a word
+  const w = word(100, 100);
+  assert.deepEqual(rub(path([[95, 146], [212, 146]]), w), []);
+  assert.deepEqual(rub(updown(95, 212, 145, 157, 16), w), []);                       // a wavy underline
+});

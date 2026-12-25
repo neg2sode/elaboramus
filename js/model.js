@@ -427,6 +427,135 @@
     }).map(roundPoints);
   }
 
+  // ---------- scribble to erase ----------
+  // A tight zigzag back and forth: its swings, seen along their own direction
+  // (a) and across it (b), or null when the points are something else.
+  // `unit` is page units per CSS px: what counts as tight or tiny is a matter
+  // of the hand, not of the page.
+  // Loose for the scribble itself, which only reaches what was just written;
+  // tight for telling shading that is already there.
+  const LOOSE = { swings: 4, advance: 0.6, straight: 0.55 }, TIGHT = { swings: 6, advance: 0.3, straight: 0.75 };
+  const SWING_MIN = 10, SWING_MS = 450;
+  function zigzag(p, unit, rule) {
+    const n = p.length / 3;
+    if (n < rule.swings + 1) return null;
+    // The swings' direction: the mean of every step's, there and back alike.
+    let c2 = 0, s2 = 0, len = 0;
+    for (let i = 1; i < n; i++) {
+      const dx = p[i * 3] - p[i * 3 - 3], dy = p[i * 3 + 1] - p[i * 3 - 2], l = Math.hypot(dx, dy);
+      if (!l) continue;
+      c2 += (dx * dx - dy * dy) / l; s2 += 2 * dx * dy / l; len += l;
+    }
+    const th = Math.atan2(s2, c2) / 2, ux = Math.cos(th), uy = Math.sin(th);
+    const at = i => ({ a: p[i * 3] * ux + p[i * 3 + 1] * uy, b: p[i * 3 + 1] * ux - p[i * 3] * uy, x: p[i * 3], y: p[i * 3 + 1], i });
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < n; i++) { const { a } = at(i); if (a < lo) lo = a; if (a > hi) hi = a; }
+    const slack = Math.max(6 * unit, (hi - lo) * 0.15);
+    // Where it turns back by more than the slack.
+    const turns = [at(0)];
+    let far = at(0), dir = 0;
+    for (let i = 1; i < n; i++) {
+      const q = at(i);
+      if (!dir) { if (Math.abs(q.a - turns[0].a) > slack) { dir = Math.sign(q.a - turns[0].a); far = q; } continue; }
+      if ((q.a - far.a) * dir >= 0) far = q;
+      else if ((far.a - q.a) * dir > slack) { turns.push(far); far = q; dir = -dir; }
+    }
+    if (dir) turns.push(far);
+    const k = turns.length - 1;
+    if (k < rule.swings) return null;
+    const mid = xs => xs.sort((x, y) => x - y)[xs.length >> 1];
+    const runs = [], steps = [];
+    let along = 0;
+    for (let i = 1; i <= k; i++) {
+      const r = Math.abs(turns[i].a - turns[i - 1].a);
+      runs.push(r); along += r; steps.push(Math.abs(turns[i].b - turns[i - 1].b));
+    }
+    const swing = mid(runs), step = mid(steps);
+    if (swing < SWING_MIN * unit || step > swing * rule.advance || along < len * rule.straight) return null;
+    const b = [Math.min(...turns.map(t => t.b)), Math.max(...turns.map(t => t.b))];
+    // Over and over the same line: making it bolder.
+    if (b[1] - b[0] < Math.max(5 * unit, swing * 0.08)) return null;
+    return { ux, uy, turns, swing, step, b0: b[0], b1: b[1] };
+  }
+
+  // The ids of the strokes that scribble p rubs out: those it crosses, and what
+  // little of the same writing sticks out beside them. `times` has the time of
+  // each point (ms); a rest at the end, to look at the hint, doesn't count.
+  // Only strokes that `may(id)` allows can go; the others still tell what the
+  // zigzag is.
+  // Empty when it isn't a scribble, or is one that is meant to stay:
+  //  - shading: it turns back at an outline, or crosses nothing;
+  //  - a quick wave along an axis;
+  //  - more shading on top of shading.
+  function scribbled(p, strokes, unit, times, may = () => true) {
+    const z = zigzag(p, unit, LOOSE);
+    if (!z) return [];
+    const last = z.turns.length - 2;
+    if (times[z.turns[last].i] - times[0] > last * SWING_MS) return [];
+    const { ux, uy, turns, swing } = z, m = z.step / 2 + 6 * unit;
+    const xs = turns.map(t => t.x), ys = turns.map(t => t.y);
+    const X0 = Math.min(...xs) - m, X1 = Math.max(...xs) + m, Y0 = Math.min(...ys) - m, Y1 = Math.max(...ys) + m;
+    const size = Math.hypot(X1 - X0, Y1 - Y0);
+    // How far along the swings a point lies: 0 and 1 are where they turn, on
+    // the lines through the turns of each side, so slanting edges count too.
+    // An end that stopped short, part way through a swing, isn't an edge.
+    const up = turns[1].a > turns[0].a ? 1 : 0, end = turns.length - 1;
+    const whole = (t, i) => (i && i < end) || Math.abs(t.a - turns[i ? end - 1 : 1].a) > swing * 0.8;
+    const side = k => turns.filter((t, i) => i % 2 === k && whole(t, i)).sort((x, y) => x.b - y.b);
+    const his = side(up), los = side(1 - up);
+    const edge = (side, b) => {
+      const i = side.findIndex(t => t.b >= b);
+      if (i === 0) return side[0].a;
+      if (i < 0) return side[side.length - 1].a;
+      const s = side[i - 1], t = side[i];
+      return s.a + (t.a - s.a) * (b - s.b) / (t.b - s.b || 1);
+    };
+    const place = (x, y) => {
+      const a = x * ux + y * uy, b = y * ux - x * uy;
+      if (b < z.b0 - m || b > z.b1 + m) return NaN;
+      const lo = edge(los, b), hi = edge(his, b);
+      return hi - lo > swing * 0.1 ? (a - lo) / (hi - lo) : NaN;
+    };
+    const near = [];
+    for (const s of strokes) {
+      const q = s.p, bb = s.b || (s.b = bbox(s));
+      if (bb[2] < X0 || bb[0] > X1 || bb[3] < Y0 || bb[1] > Y1) continue;
+      // Shares of the stroke's length that are crossed, and that are inside at all.
+      let all = 0, crossed = 0, inside = 0, middle = 0, along = 0;
+      const count = (x, y, l, db) => {
+        const f = place(x, y), b = y * ux - x * uy;
+        all += l;
+        if (f >= 0.1 && f <= 0.9 && b >= z.b0 && b <= z.b1) crossed += l;     // beside it isn't under it
+        if (f >= -0.12 && f <= 1.12) inside += l;
+        if (f >= 0.3 && f <= 0.7) { middle += l; along += db; }
+      };
+      if (q.length === 3) count(q[0], q[1], 1, 0);
+      for (let i = 3; i < q.length; i += 3) {
+        const dx = q[i] - q[i - 3], dy = q[i + 1] - q[i - 2], l = Math.hypot(dx, dy);
+        const cuts = Math.min(64, Math.max(1, Math.ceil(l / (6 * unit))));
+        for (let j = 0; j < cuts; j++) count(q[i - 3] + dx * (j + 0.5) / cuts, q[i - 2] + dy * (j + 0.5) / cuts, l / cuts, Math.abs(dy * ux - dx * uy) / cuts);
+      }
+      if (!all) continue;
+      near.push({ s, all, crossed: crossed / all, inside: inside / all, middle, along });
+    }
+    // An axis, on its own or as part of a stroke: straight along the middle of a
+    // wave that is longer than it is high, and running on past it.
+    const long = z.b1 - z.b0;
+    if (long > swing * 0.8 && near.some(e => e.middle > long * 0.7 && e.along > e.middle * 0.85 && e.all * (1 - e.inside) > long * 0.05)) return [];
+    // A stroke larger than the scribble has to be mostly under it; of a letter, a third will do.
+    const large = e => Math.hypot(e.s.b[2] - e.s.b[0], e.s.b[3] - e.s.b[1]) > size * 0.8;
+    const core = near.filter(e => may(e.s.id) && e.crossed >= (large(e) ? 0.6 : 0.33) && !zigzag(e.s.p, unit, TIGHT));
+    if (!core.length) return [];
+    // An outline, about as large as the scribble, that most turns stop at.
+    const outlines = near.filter(e => !core.includes(e) && large(e));
+    if (outlines.length) {
+      const r = swing * 0.1 + 5 * unit;
+      const stops = turns.slice(1, -1).filter(t => outlines.some(e => hits(e.s, t.x, t.y, r)));
+      if (stops.length >= (turns.length - 2) * 0.6) return [];
+    }
+    return near.filter(e => core.includes(e) || (may(e.s.id) && e.inside >= (large(e) ? 0.7 : 0.5))).map(e => e.s.id);
+  }
+
   // ---------- the sheet: strokes + tombstones, merged by id ----------
   // Every operation records what it changed, in order, as a list of ops
   // ({k:'put', s} | {k:'del', id} | {k:'tomb', id, t} | {k:'untomb', id}),
@@ -872,7 +1001,7 @@
     PAGE_W,
     exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, smoother, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
+    clock, order, clean, roundPoints, widthAt, smoother, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled,
     sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick, clusters,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,

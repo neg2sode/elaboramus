@@ -121,7 +121,7 @@ GitHub Pages serves the site over HTTPS, which the camera, Web Crypto, wake lock
 3. It copies `index.html`, `css/`, `js/`, `vendor/`, `icons/`, `manifest.webmanifest` and a `.nojekyll` file into `_site`, adding a `?v=<commit sha>` version to every script and stylesheet link so iPads don't keep stale copies, and copies `sw.js` with its `VERSION` set to the commit sha (a new sha means a new offline copy, and the old one is dropped).
 4. It publishes with `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3` and `actions/deploy-pages@v4`.
 
-Locally, any static server works: `python3 -m http.server 8000` in the repo, then `http://localhost:8000`. No build step; reload after a change. Pages are kept per address, so the ones on the Pages site don't show there (Export and Import carry them over). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
+Locally, `python3 tools/serve.py` in the repo (not `python3 -m http.server`: browsers then mix old and new scripts, and an iPad lost strokes that way), then `http://localhost:8000`. No build step; reload after a change. Pages are kept per address, so the ones on the Pages site don't show there (Export and Import carry them over). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
 
 ## Decisions and questions
 
