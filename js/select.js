@@ -8,12 +8,14 @@
   const M = Elab.model, C = Elab.canvas, P = Elab.page;
   const ui = () => Elab.ui;
 
-  const PAD = 14;                 // page units around a selection's rectangle
+  const PAD_PX = 11;              // CSS px between a selection's ink and its outline
+  const REACH_PX = 8;             // a touch this far outside an outline still takes it
+  const TIGHTEN_MS = 240;         // the lasso closing in on the writing
   const DUP_OFFSET = 24;          // a duplicate lands this far down and right
 
   let armed = null;               // 'lasso' | 'space': what the next drag does
   let spaceAt = null;             // Insert space from the tap menu: the line's y
-  let sel = null;                 // { ids: Set, loop: [x, y, ...] }
+  let sel = null;                 // { ids: Set, strokes: [...], loops: [[x, y, ...], ...] }, one loop a cluster
   let drag = null;                // { kind: 'lasso' | 'move' | 'space', ... }
   let clip = [];                  // copied strokes: [{c, w, p}]
 
@@ -23,10 +25,9 @@
     if (drag && drag.kind === 'space') o = { ids: drag.ids, dx: 0, dy: drag.dy, line: drag.y };
     else if (armed === 'space' && spaceAt !== null) o = { line: spaceAt };
     else if (sel || drag) {
-      o = {};
-      if (sel) { o.ids = sel.ids; o.loop = sel.loop; }
-      if (drag && drag.kind === 'move') { o.dx = drag.dx; o.dy = drag.dy; }
-      if (drag && drag.kind === 'lasso') o.lasso = drag.pts;
+      // A selection at rest needs nothing on the page's canvas: its outline has its own layer.
+      if (drag && drag.kind === 'move') o = { ids: sel.ids, dx: drag.dx, dy: drag.dy };
+      if (drag && drag.kind === 'lasso') o = { lasso: drag.pts };
     }
     C.setOverlay(o);
     ui().selectionChanged();
@@ -40,15 +41,72 @@
     }
     return [a, b, c, d];
   }
-  const rect = (bb, pad) => [bb[0] - pad, bb[1] - pad, bb[2] + pad, bb[1] - pad, bb[2] + pad, bb[3] + pad, bb[0] - pad, bb[3] + pad];
-  const shift = (loop, dx, dy) => loop.map((v, i) => v + (i % 2 ? dy : dx));
+
+  // Select these strokes, outlined as they are now.
+  function pick(ids) {
+    const strokes = P.byIds(ids);
+    sel = strokes.length ? { ids: new Set(ids), strokes, loops: M.clusters(strokes, Math.min(28, Math.max(3, PAD_PX / C.scale()))) } : null;
+  }
+
+  // ---------- the outline ----------
+  // An SVG over the page, so the moving dashes (CSS) don't redraw the ink.
+  // Its paths are made for one zoom and moved along as the page scrolls.
+  const svg = document.getElementById('outline'), paths = svg.querySelectorAll('path');
+  let drawn = null, drawnAt = 0, tight = null;
+  function outline() {
+    if (tight && (!sel || drag)) tight = null;
+    const k = C.scale(), loops = tight ? tight.loops : sel ? sel.loops : null;
+    if (loops !== drawn || (loops && k !== drawnAt)) {
+      drawn = loops; drawnAt = k;
+      let d = '';
+      for (const l of loops || []) {
+        for (let i = 0; i < l.length; i += 2) d += (i ? 'L' : 'M') + (l[i] * k).toFixed(1) + ' ' + (l[i + 1] * k).toFixed(1);
+        d += 'z';
+      }
+      for (const p of paths) p.setAttribute('d', d);
+    }
+    if (!loops) return;
+    const o = C.toScreen(0, 0), dx = drag && drag.kind === 'move' ? drag.dx * k : 0, dy = drag && drag.kind === 'move' ? drag.dy * k : 0;
+    svg.firstElementChild.setAttribute('transform', 'translate(' + (o.x + dx) + ' ' + (o.y + dy) + ')');
+  }
+  C.onRender(outline);
+
+  // After a lasso, the loop closes in on the writing: each of its points
+  // travels to the nearest outline.
+  function tighten(pts) {
+    if (!sel || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const n = pts.length / 2, step = Math.max(1, Math.floor(n / 160)), from = [], to = [];
+    for (let i = 0; i < n; i += step) {
+      const x = pts[2 * i], y = pts[2 * i + 1];
+      let best = Infinity, bx = x, by = y;
+      for (const l of sel.loops) for (let j = 0; j < l.length; j += 2) {
+        const q = (l[j] - x) ** 2 + (l[j + 1] - y) ** 2;
+        if (q < best) { best = q; bx = l[j]; by = l[j + 1]; }
+      }
+      from.push(x, y); to.push(bx, by);
+    }
+    const mine = tight = { loops: [from] }, t0 = performance.now();
+    const frame = now => {
+      if (tight !== mine) return;
+      const k = Math.min(1, Math.max(0, now - t0) / TIGHTEN_MS), e = 1 - (1 - k) ** 3;
+      if (k >= 1) tight = null; else mine.loops = [from.map((v, i) => v + (to[i] - v) * e)];
+      outline();
+      if (tight) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+  const REACH = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]];
+  const touches = q => {
+    const r = REACH_PX / C.scale();
+    return sel.loops.some(l => REACH.some(([x, y]) => M.inPolygon(q.x + x * r, q.y + y * r, l)));
+  };
 
   // ---------- pointers (from input.js) ----------
   // Returns 'take' when this pointer now belongs to the selection, 'swallow'
   // when it only ended the selection, or null to let it draw or scroll.
   function down(q, endOutside) {
     if (sel) {
-      if (M.inPolygon(q.x, q.y, sel.loop)) {
+      if (touches(q)) {
         drag = { kind: 'move', x0: q.x, y0: q.y, dx: 0, dy: 0 };
         show();
         return 'take';
@@ -102,14 +160,11 @@
     drag = null;
     if (!d) return;
     if (d.kind === 'lasso') {
-      const ids = M.lassoPick(P.strokes(), d.pts);
-      sel = ids.length ? { ids: new Set(ids), loop: d.pts } : null;
+      pick(M.lassoPick(P.strokes(), d.pts));
+      tighten(d.pts);
     } else if (d.kind === 'move') {
       const dx = Math.round(d.dx * 10) / 10, dy = Math.round(d.dy * 10) / 10;
-      if (Math.abs(dx) + Math.abs(dy) >= 0.2) {
-        P.edit(P.byIds(sel.ids).map(s => [s, M.translate(s, dx, dy)]));
-        sel.loop = shift(sel.loop, dx, dy);
-      }
+      if (Math.abs(dx) + Math.abs(dy) >= 0.2) P.edit(P.byIds(sel.ids).map(s => [s, M.translate(s, dx, dy)]));
     } else if (d.kind === 'space') {
       const dy = Math.round(d.dy * 10) / 10;
       if (dy >= 1 && d.ids.size) P.edit(P.byIds(d.ids).map(s => [s, M.translate(s, 0, dy)]));
@@ -138,7 +193,7 @@
     end();
     const all = P.strokes();
     if (!all.length) return;
-    sel = { ids: new Set(all.map(s => s.id)), loop: rect(bounds(all), PAD) };
+    pick(all.map(s => s.id));
     show();
   }
 
@@ -156,17 +211,17 @@
   }
 
   // New copies with new ids, moved by (dx, dy), become the selection.
-  function place(strokes, dx, dy, loop) {
+  function place(strokes, dx, dy) {
     const pairs = strokes.map(s => [null, M.translate({ id: P.newId(), c: s.c, w: s.w, p: s.p }, dx, dy)]);
     P.edit(pairs);
-    sel = { ids: new Set(pairs.map(p => p[1].id)), loop };
+    pick(pairs.map(p => p[1].id));
     show();
   }
 
   function duplicate() {
     if (!sel) return;
     const src = P.byIds(sel.ids);
-    if (src.length) place(src, DUP_OFFSET, DUP_OFFSET, shift(sel.loop, DUP_OFFSET, DUP_OFFSET));
+    if (src.length) place(src, DUP_OFFSET, DUP_OFFSET);
   }
 
   // Paste at a page point (the tap), or in the middle of the view. The
@@ -179,7 +234,7 @@
     if (!at) { const { w, h } = C.size(); at = C.toPage(w / 2, h / 2); }
     const bb = bounds(clip.map(s => ({ ...s, b: M.bbox(s) })));
     const dx = Math.round((at.x - (bb[0] + bb[2]) / 2) * 10) / 10, dy = Math.round((at.y - (bb[1] + bb[3]) / 2) * 10) / 10;
-    place(clip, dx, dy, rect([bb[0] + dx, bb[1] + dy, bb[2] + dx, bb[3] + dy], PAD));
+    place(clip, dx, dy);
   }
 
   function recolor(c) {
@@ -195,19 +250,22 @@
     if (pairs.length) P.edit(pairs);
   }
 
-  // Strokes can disappear under a selection (another tab erased them, an undo).
+  // Strokes can move, change or disappear under a selection (this device's own
+  // edits, someone else's, an undo): the outline follows.
   P.onChange(() => {
     if (!sel) return;
-    for (const id of [...sel.ids]) if (!P.byIds([id]).length) sel.ids.delete(id);
-    if (!sel.ids.size) { sel = null; show(); }
+    const now = P.byIds(sel.ids);
+    if (now.length === sel.strokes.length && now.every((s, i) => s === sel.strokes[i])) return;
+    pick(now.map(s => s.id));
+    show();
   });
 
-  // Where the selection menu goes: the loop's rectangle on screen, or null.
+  // Where the selection menu goes: the outlines' rectangle on screen, or null.
   function screenRect() {
     if (!sel || drag) return null;
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
-    for (let i = 0; i < sel.loop.length; i += 2) {
-      const p = C.toScreen(sel.loop[i], sel.loop[i + 1]);
+    for (const l of sel.loops) for (let i = 0; i < l.length; i += 2) {
+      const p = C.toScreen(l[i], l[i + 1]);
       a = Math.min(a, p.x); c = Math.max(c, p.x); b = Math.min(b, p.y); d = Math.max(d, p.y);
     }
     return { left: a, top: b, right: c, bottom: d };

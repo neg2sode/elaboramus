@@ -537,3 +537,29 @@ test('settleEnd: the end may narrow but never widen; the rest is untouched', () 
   assert.deepEqual(s.filter((v, i) => i % 3 === 2), [0.2, 0.5, 0.5, 0.5]);
   assert.deepEqual(M.settleEnd([0, 0, 0.2, 1, 0, 0.9], 16), [0, 0, 0.2, 1, 0, 0.9]);
 });
+
+test('clusters: a word shares an outline, writing further apart gets its own', () => {
+  const letter = (x, y, k = 1) => ({ w: 2, p: [x, y, .5, x + 6 * k, y + 20 * k, .5, x + 12 * k, y, .5] });
+  const line = (x, y, n) => Array.from({ length: n }, (_, i) => letter(x + i * 18, y));
+  const heading = [...line(100, 100, 4), ...line(200, 100, 5)];     // two words, 34 apart
+  const note = line(120, 400, 6);
+  const all = [...heading, ...note], loops = M.clusters(all, 10);
+  assert.equal(loops.length, 2);
+  // Every point of the ink is inside exactly one outline, with room around it.
+  for (const s of all) for (let i = 0; i < s.p.length; i += 3) {
+    for (const [dx, dy] of [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]) {
+      assert.equal(loops.filter(l => M.inPolygon(s.p[i] + dx, s.p[i + 1] + dy, l)).length, 1);
+    }
+  }
+  assert.ok(loops.every(l => !M.inPolygon(200, 260, l)), 'the space between is outside');
+  assert.equal(M.clusters([{ w: 2, p: [500, 500, .5] }], 10).length, 1, 'a dot');
+  assert.deepEqual(M.clusters([], 10), []);
+  // A ring is outlined once: the hole inside it is not an outline.
+  const ring = []; for (let a = 0; a <= 64; a++) ring.push(500 + 200 * Math.cos(a / 32 * Math.PI), 500 + 200 * Math.sin(a / 32 * Math.PI), .5);
+  assert.equal(M.clusters([{ w: 2, p: ring }], 10).length, 1);
+  // A large title keeps its words together, also beside plenty of small notes.
+  const title = [0, 50, 100, 195, 245].map(x => letter(100 + x, 100, 3));
+  assert.equal(M.clusters([...title, ...line(100, 400, 30)], 10).length, 2);
+  // Paragraph lines belong together.
+  assert.equal(M.clusters([...line(100, 100, 8), ...line(100, 136, 8)], 10).length, 1);
+});

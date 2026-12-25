@@ -545,6 +545,134 @@
     return out;
   }
 
+  // Closed outlines around clusters of writing, `pad` page units from the ink:
+  // [[x, y, x, y, …], …]. Words on a line and lines of a paragraph share one;
+  // writing further apart gets its own. How far that is follows the size of
+  // the writing.
+  //
+  // Strokes near each other for their size are grouped first, so a large title
+  // and small notes each keep their own idea of near.
+  function clusters(strokes, pad) {
+    const all = strokes.map(s => {
+      const b = s.b || bbox(s);
+      return { s, b, m: Math.min(60, Math.max(16, b[2] - b[0], b[3] - b[1])), up: null };
+    }).sort((a, b) => a.b[1] - b.b[1]);
+    const root = a => { while (a.up) { if (a.up.up) a.up = a.up.up; a = a.up; } return a; };
+    const near = 2.4 * pad, most = Math.max(near, 60);
+    let open = [];                       // strokes further up that may still be near
+    for (const a of all) {
+      open = open.filter(o => a.b[1] - o.b[3] <= most);
+      for (const o of open) {
+        const m = Math.min(a.m, o.m), gx = Math.max(a.b[0] - o.b[2], o.b[0] - a.b[2]), gy = a.b[1] - o.b[3];
+        if (gx > Math.max(near, 1.6 * m) || gy > Math.max(near, 0.8 * m)) continue;
+        const p = root(a), q = root(o);
+        if (p !== q) p.up = q;
+      }
+      open.push(a);
+    }
+    const groups = new Map();
+    for (const a of all) { const r = root(a); if (groups.has(r)) groups.get(r).push(a.s); else groups.set(r, [a.s]); }
+    return [...groups.values()].flatMap(g => edges(g, pad));
+  }
+
+  // The outline of one group (or a few, where its ink has wide gaps).
+  // The ink is marked on a coarse grid, grown until neighbours touch, shrunk
+  // back to `pad` (which leaves the gaps filled), softened, and its edge traced.
+  function edges(strokes, pad) {
+    const sizes = strokes.map(s => { const b = s.b || bbox(s); return Math.max(b[2] - b[0], b[3] - b[1]); }).sort((a, b) => a - b);
+    const mid = sizes[sizes.length >> 1], within = (v, a, b) => Math.min(b, Math.max(a, v));
+    const jx = Math.max(pad, within(mid * 0.9, 16, 60)), jy = Math.max(pad, within(mid * 0.45, 10, 30));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of strokes) {
+      const b = s.b || bbox(s);
+      x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]);
+    }
+    const mx = jx + pad * 2, my = jy + pad * 2;
+    const u = Math.max(pad / 4, Math.sqrt((x1 - x0 + 2 * mx) * (y1 - y0 + 2 * my) / 90000));   // cell size
+    x0 -= mx + 3 * u; y0 -= my + 3 * u;
+    const w = Math.ceil((x1 + mx - x0) / u) + 4, h = Math.ceil((y1 + my - y0) / u) + 4;
+    let g = new Uint8Array(w * h);
+    const mark = (x, y, r) => {
+      const a = Math.round((x - r - x0) / u), b = Math.round((x + r - x0) / u), c = Math.round((y - r - y0) / u), d = Math.round((y + r - y0) / u);
+      for (let j = c; j <= d; j++) for (let i = a; i <= b; i++) g[j * w + i] = 1;
+    };
+    for (const s of strokes) {
+      const p = s.p, r = s.w / 2;
+      mark(p[0], p[1], r);
+      for (let i = 3; i < p.length; i += 3) {
+        const dx = p[i] - p[i - 3], dy = p[i + 1] - p[i - 2], n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / u));
+        for (let k = 1; k <= n; k++) mark(p[i - 3] + dx * k / n, p[i - 2] + dy * k / n, r);
+      }
+    }
+    // Set cells within n of a cell that is `v` to `v`, along rows (step 1) or columns.
+    const spread = (v, n, along) => {
+      if (n < 1) return;
+      const out = g.slice(), lines = along ? h : w, len = along ? w : h, step = along ? 1 : w, next = along ? w : 1;
+      for (let l = 0; l < lines; l++) {
+        let since = Infinity;
+        for (let i = 0, k = l * next; i < len; i++, k += step) { since = g[k] === v ? 0 : since + 1; if (since <= n) out[k] = v; }
+        since = Infinity;
+        for (let i = len - 1, k = l * next + (len - 1) * step; i >= 0; i--, k -= step) { since = g[k] === v ? 0 : since + 1; if (since <= n) out[k] = v; }
+      }
+      g = out;
+    };
+    const cells = v => Math.round(v / u);
+    spread(1, cells(jx), true); spread(1, cells(jy), false);
+    spread(0, cells(jx) - cells(pad), true); spread(0, cells(jy) - cells(pad), false);
+    // Soften: two passes of a box blur, so corners come out round.
+    let f = Float32Array.from(g);
+    const R = Math.max(1, Math.round(pad * 0.4 / u));
+    const blur = (step, len, lines, next) => {
+      const out = new Float32Array(f.length);
+      for (let l = 0; l < lines; l++) {
+        const at = i => (i < 0 || i >= len ? 0 : f[l * next + i * step]);
+        let sum = 0;
+        for (let i = -R; i <= R; i++) sum += at(i);
+        for (let i = 0; i < len; i++) { out[l * next + i * step] = sum / (2 * R + 1); sum += at(i + R + 1) - at(i - R); }
+      }
+      f = out;
+    };
+    for (let k = 0; k < 2; k++) { blur(1, w, h, w); blur(w, h, w, 1); }
+    // Marching squares at one half, the inside kept on the right. An edge is
+    // named by its cell: 2k for the side towards x + 1, 2k + 1 towards y + 1.
+    const T = 0.5, to = new Map();
+    for (let j = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++) {
+      const k = j * w + i;
+      const c = (f[k] > T ? 1 : 0) | (f[k + 1] > T ? 2 : 0) | (f[k + w + 1] > T ? 4 : 0) | (f[k + w] > T ? 8 : 0);
+      if (c === 0 || c === 15) continue;
+      const top = 2 * k, left = 2 * k + 1, right = 2 * (k + 1) + 1, low = 2 * (k + w);
+      switch (c) {
+        case 1: to.set(top, left); break;
+        case 2: to.set(right, top); break;
+        case 3: to.set(right, left); break;
+        case 4: to.set(low, right); break;
+        case 5: to.set(top, left); to.set(low, right); break;
+        case 6: to.set(low, top); break;
+        case 7: to.set(low, left); break;
+        case 8: to.set(left, low); break;
+        case 9: to.set(top, low); break;
+        case 10: to.set(right, top); to.set(left, low); break;
+        case 11: to.set(right, low); break;
+        case 12: to.set(left, right); break;
+        case 13: to.set(top, right); break;
+        case 14: to.set(left, top); break;
+      }
+    }
+    const point = e => {
+      const k = e >> 1, i = k % w, j = (k - i) / w, down = e & 1, a = f[k], b = f[k + (down ? w : 1)], t = (T - a) / (b - a);
+      return [x0 + (i + (down ? 0 : t)) * u, y0 + (j + (down ? t : 0)) * u];
+    };
+    const loops = [];
+    while (to.size) {
+      const first = to.keys().next().value, loop = [];
+      for (let e = first; to.has(e);) { const n = to.get(e); to.delete(e); loop.push(...point(e)); e = n; }
+      let area = 0;
+      for (let i = 0, j = loop.length - 2; i < loop.length; j = i, i += 2) area += loop[j] * loop[i + 1] - loop[i] * loop[j + 1];
+      if (area > 0) loops.push(loop);      // the other way round is a hole
+    }
+    return loops;
+  }
+
   // ---------- colours ----------
   function toHex8(c) {
     if (typeof c !== 'string') return '#000000ff';
@@ -745,7 +873,7 @@
     exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, smoother, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke,
-    sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick,
+    sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick, clusters,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,
   };

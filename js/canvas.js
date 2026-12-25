@@ -566,7 +566,7 @@
   }
 
   // ---------- selection overlay ----------
-  // { ids: Set, dx, dy, loop: [x, y, ...] closed, lasso: [x, y, ...] open, line: y }
+  // { ids: Set, dx, dy, lasso: [x, y, ...] open, line: y }
   function setOverlay(o) { overlay = o; invalidate(); }
   function drawOverlay(o) {
     ctx.save();
@@ -578,14 +578,6 @@
       for (let i = 0; i < pts.length; i += 2) i ? ctx.lineTo(pts[i], pts[i + 1]) : ctx.moveTo(pts[i], pts[i + 1]);
       if (close) ctx.closePath();
     };
-    if (o.loop && o.loop.length >= 6) {
-      ctx.translate(o.dx || 0, o.dy || 0);
-      path(o.loop, true);
-      ctx.fillStyle = dark ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.03)';
-      ctx.fill();
-      ctx.stroke();
-      ctx.translate(-(o.dx || 0), -(o.dy || 0));
-    }
     if (o.lasso && o.lasso.length >= 4) { path(o.lasso, false); ctx.stroke(); }
     if (o.line !== undefined && o.line !== null) {
       const xa = -left() / s, xb = (W - left()) / s;
