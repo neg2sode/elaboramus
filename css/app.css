@@ -125,6 +125,16 @@ body.at-home .pill-menu, body.at-home #tap-ring { display: none; }
 
 .home-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 32px; }
 .home-title h1 { margin: 0; font-size: 28px; font-weight: 650; letter-spacing: -.02em; }
+#title { position: relative; }
+#board { display: inline-block; }
+/* The title's second word is wiped off and written again (ui.js) with a felt
+   eraser, then a marker on the whiteboard or a chalk on the blackboard. */
+.board-tool { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
+.board-tool.felt { width: 20px; height: 32px; border-radius: 5px; background: linear-gradient(90deg, var(--accent) 65%, var(--icon) 65%); }
+.board-tool.marker { width: 7px; height: 30px; margin: -30px 0 0 -3px; border-radius: 3px 3px 4px 4px; transform-origin: 50% 100%;
+  background: linear-gradient(var(--icon) 78%, var(--accent) 78% 90%, var(--text) 90%); }
+.board-tool.chalk { width: 7px; height: 20px; margin: -20px 0 0 -3px; border-radius: 2px; transform-origin: 50% 100%; background: var(--text); }
+.board-tool.dust { width: 2px; height: 2px; border-radius: 50%; background: var(--sub); }
 #count { margin: 4px 0 0; font-size: 14px; color: var(--sub); }
 .home-actions { display: flex; gap: 8px; }
 .btn {

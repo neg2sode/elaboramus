@@ -2,6 +2,28 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Light and dark follow the system. These come first and need no other file,
+     so the first paint already has the right colour. -->
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<style>
+  :root { color-scheme: light dark; --boot: #f0f0f0; --boot-ink: #1d1d1f; }
+  :root.to-page { --boot: #f7f7f7; }
+  html { background: #f7f7f7; }
+  @media (prefers-color-scheme: dark) {
+    :root { --boot: #141414; --boot-ink: #f2f2f2; }
+    :root.to-page { --boot: #1a1a1a; }
+    html { background: #1a1a1a; }
+  }
+  /* The loading screen: the icon's stroke, drawn and lifted off again. It waits
+     a moment before showing, so a quick load has only the plain background. */
+  #boot { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--boot); color: var(--boot-ink); }
+  #boot svg { width: 120px; height: 120px; animation: boot-in .2s .3s both; }
+  #boot mask path { stroke-dasharray: 1 1.2; animation: boot-draw 1.8s .3s cubic-bezier(.5, 0, .3, 1) infinite both; }
+  @keyframes boot-in { from { opacity: 0; } }
+  @keyframes boot-draw { 0% { stroke-dashoffset: 1.1; } 50%, 60% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1.1; } }
+  @media (prefers-reduced-motion: reduce) { #boot svg, #boot mask path { animation: none; } }
+</style>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -9,18 +31,10 @@
 <meta name="apple-mobile-web-app-title" content="Elaboramus">
 <meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1a1a" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
 <title>Elaboramus</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<!-- Light and dark follow the system (docs/DARK-MODE.md). The right page
-     colour from the first paint, before the stylesheet arrives. -->
-<style>
-  html { background: #f7f7f7; }
-  @media (prefers-color-scheme: dark) { html { background: #1a1a1a; } }
-</style>
 <!-- Dark Reader: step aside only while our own dark palette is on screen, so
      in light mode a reader who wants it dark can still have that. -->
 <script>
@@ -34,19 +48,30 @@
       else if (!want && lock.isConnected) lock.remove();
     }
     sync();
+    // Home's title goes by the look (ui.js keeps it so); a page has its own name.
+    if (/^#\/page\//.test(location.hash)) document.documentElement.classList.add('to-page');
+    else document.title = 'Elaboramus ' + (mq && mq.matches ? 'Blackboard' : 'Whiteboard');
     if (mq && mq.addEventListener) mq.addEventListener('change', sync);
     else if (mq && mq.addListener) mq.addListener(sync);
   })();
 </script>
-<link rel="stylesheet" href="css/app.css">
 </head>
 <body class="at-home">
+
+<!-- The loading screen, until ui.js has something to show. It has to be an
+     inline SVG, and the stylesheet has to come after it, not in the head:
+     otherwise Safari shows blank white, in dark mode too, until every file is in. -->
+<div id="boot" role="status" aria-label="Loading"><svg viewBox="0 0 100 100" aria-hidden="true">
+  <mask id="boot-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><path d="M24 68C30 18 64 98 76 32" pathLength="1" fill="none" stroke="#fff" stroke-width="14"/></mask>
+  <path mask="url(#boot-mask)" fill="currentColor" d="M25.5 68.2L26.8 62.8L28.3 58.8L29.9 56.2L31.4 54.8L32.6 54.4L33.5 54.5L34.6 54.8L36.1 55.4L38.0 56.4L40.3 57.6L42.8 59.0L45.5 60.5L48.4 61.8L51.5 63.0L54.8 63.8L58.4 64.1L62.0 63.5L65.5 62.0L68.5 59.4L71.0 56.0L73.1 51.7L74.8 46.4L76.3 40.0L77.5 32.3A1.5 1.5 0 0 0 74.5 31.7L72.5 39.0L70.3 44.8L68.0 49.2L65.8 52.2L63.7 54.0L61.8 54.9L60.2 55.2L58.7 55.0L56.9 54.6L54.8 53.8L52.5 52.8L50.0 51.5L47.4 50.2L44.7 48.9L41.8 47.7L38.8 46.8L35.7 46.3L32.4 46.6L29.3 47.9L26.8 50.3L25.0 53.4L23.8 57.3L23.0 62.0L22.5 67.8A1.5 1.5 0 0 0 25.5 68.2Z"/>
+</svg></div>
+<link rel="stylesheet" href="css/app.css">
 
 <!-- ---------- Home ---------- -->
 <main id="home" aria-label="All pages">
   <header class="home-head">
     <div class="home-title">
-      <h1>Elaboramus</h1>
+      <h1 id="title">Elaboramus <span id="board">Whiteboard</span></h1>
       <p id="count">&nbsp;</p>
     </div>
     <div class="home-actions">

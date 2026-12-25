@@ -593,10 +593,68 @@
       if (rec) toast('That page is in the bin.');
     }
     document.body.classList.add('at-home');
-    document.title = 'Elaboramus';
+    document.title = 'Elaboramus ' + boardName();
     await renderHome();
     if (zoom) zoomOutEnd(zoom, cur.id);
     if (left) maybeInstallHint();
+  }
+
+  // ---------- the title: a whiteboard in light, a blackboard in dark ----------
+  // The word is written when the app opens on Home, and wiped off and written
+  // again when the look changes while Home is showing. Just set with Reduce Motion.
+  const darkMq = matchMedia('(prefers-color-scheme: dark)');
+  const boardName = () => (darkMq.matches ? 'Blackboard' : 'Whiteboard');
+  let boardAnims = [], boardGen = 0;
+  async function drawBoard(wipe) {
+    const gen = ++boardGen, word = $('board'), head = $('title'), name = boardName();
+    for (const a of boardAnims) a.cancel();   // a change part way through starts over
+    boardAnims = [];
+    for (const t of head.querySelectorAll('.board-tool')) t.remove();
+    head.setAttribute('aria-label', 'Elaboramus ' + name);
+    if (atHome()) document.title = 'Elaboramus ' + name;
+    if (calm() || !atHome() || document.hidden) { word.textContent = name; return; }
+    const run = (el, frames, opts) => { const a = el.animate(frames, { fill: 'both', ...opts }); boardAnims.push(a); return a.finished; };
+    const tool = kind => { const t = document.createElement('span'); t.className = 'board-tool ' + kind; t.setAttribute('aria-hidden', 'true'); head.append(t); return t; };
+    // Clip away the word up to (or from) a share of its width; the slack leaves room for overhang.
+    const cut = (l, r) => ({ clipPath: `inset(-20% ${r}% -20% ${l}%)` });
+    const at = () => ({ x: word.offsetLeft, y: word.offsetTop, w: word.offsetWidth, h: word.offsetHeight });
+    try {
+      if (wipe) {
+        const b = at(), felt = tool('felt'), y = b.y + (b.h - 32) / 2;
+        // Two steps on, one back, like a hand scrubbing: the word goes as the felt first passes.
+        const path = [0, .38, .24, .72, .56, 1], seen = path.map((p, i) => Math.max(...path.slice(0, i + 1)));
+        const wiping = [
+          run(word, seen.map(p => cut(p * 100, -5)), { duration: 520 }),
+          run(felt, path.map((p, i) => ({ transform: `translate(${b.x + p * b.w - 10}px, ${y + (i % 2 ? 3 : -3)}px) rotate(${i % 2 ? 8 : -4}deg)` })), { duration: 520 }),
+        ];
+        await Promise.all(wiping);
+        run(felt, [{ opacity: 1 }, { opacity: 0 }], { duration: 120 }).then(() => felt.remove(), () => {});
+      }
+      word.textContent = name;
+      const b = at(), chalk = darkMq.matches, tip = tool(chalk ? 'chalk' : 'marker'), ms = 760, steps = name.length * 2;
+      const pen = [];
+      for (let i = 0; i <= steps; i++) {
+        pen.push({ transform: `translate(${b.x + b.w * i / steps}px, ${b.y + b.h * (i % 2 ? .3 : .8)}px) rotate(${i % 2 ? 32 : 24}deg)` });
+      }
+      if (chalk) for (let i = 1; i <= 9; i++) {
+        const d = tool('dust'), x = b.x + b.w * i / 10, y = b.y + b.h * .75;
+        run(d, [{ opacity: 0, transform: `translate(${x}px, ${y}px)` }, { opacity: 1, offset: .1 },
+          { opacity: 0, transform: `translate(${x + (i * 7 % 9) - 4}px, ${y + 14 + (i * 5 % 11)}px)` }],
+          { duration: 480, delay: ms * i / 10, easing: 'ease-in' }).then(() => d.remove(), () => {});
+      }
+      await Promise.all([run(word, [cut(-5, 100), cut(-5, -5)], { duration: ms }), run(tip, pen, { duration: ms })]);
+      await run(tip, [{ opacity: 1 }, { opacity: 0 }], { duration: 160 });
+      tip.remove();
+      if (gen === boardGen) { for (const a of boardAnims) if (a.effect.target === word) a.cancel(); }
+    } catch (e) { /* cancelled: a newer look has taken over */ }
+  }
+
+  // The loading screen goes once there is something to show.
+  function booted() {
+    const b = $('boot');
+    if (!b) return;
+    if (calm()) b.remove(); else fadeAway(b);
+    drawBoard(false);
   }
 
   // ---------- zooming between Home and a page ----------
@@ -884,9 +942,8 @@
     });
 
     // Light and dark
-    const mq = matchMedia('(prefers-color-scheme: dark)');
-    const theme = () => { C.readTheme(); C.render(); refresh(); if (panelOpen()) renderPanel(); scheduleHome(); };
-    mq.addEventListener ? mq.addEventListener('change', theme) : mq.addListener(theme);
+    const theme = () => { C.readTheme(); C.render(); refresh(); if (panelOpen()) renderPanel(); scheduleHome(); if (!$('boot')) drawBoard(true); };
+    darkMq.addEventListener ? darkMq.addEventListener('change', theme) : darkMq.addListener(theme);
 
     // Other tabs
     S.onMessage(msg => {
@@ -956,8 +1013,9 @@
     await loadSettings();
     setupSysUndo();
     P.onAction(maybeUndoHint);
-    route();
+    const first = route();
     offline();
+    await first;
   }
 
   // The service worker (sw.js) keeps a copy of the app so it opens and draws
@@ -975,5 +1033,5 @@
     peersChanged, goToPage,
     undoHintSeen() { if (!undoHinted) { undoHinted = true; S.kvSet('undoHinted', true); } },
   };
-  boot();
+  boot().catch(e => console.error('Elaboramus: start-up failed', e)).then(booted);
 })();

@@ -88,6 +88,8 @@ The toolbar has no undo, redo or clear buttons: undo is the two-finger tap, ⌘Z
 
 **Home** (finished for this round, Dec 22, 2026). The design boards show an earlier version: they have a New page button at the top right and no bin.
 
+- **Title:** "Elaboramus Whiteboard" in light, "Elaboramus Blackboard" in dark, on Home and in its tab (a page's tab keeps the page's name). When the app opens on Home, the second word is written in with a marker or a chalk; when the look changes, a felt eraser wipes it off first. Just set with Reduce Motion.
+- **Loading.** Until there is something to show, the icon's stroke draws itself over and over on the right background, after a 0.3 s wait so a quick load doesn't flicker. It is an inline SVG placed before the stylesheet link in `index.html`: Safari otherwise shows blank white, in dark too, until every file has loaded.
 - **Header:** the title, the page count (pages in the bin don't count), Join and Import (`.elaboramus.json` files).
 - **Grid:** 4 columns, 3 below 1000 px, 2 below 720 px. The dashed New page card is always first, then the pages, last edited first. It is the only New page button.
 - **Thumbnails** show the view the page was left at, not the top of the page.
