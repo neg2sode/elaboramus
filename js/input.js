@@ -137,9 +137,9 @@
     if (!hovers(e)) inkAt = penAt;
   }
   const capture = e => { try { sc.setPointerCapture(e.pointerId); } catch (err) {} };
-  function pagePoint(e) {
+  function pagePoint(e, t) {
     const q = C.toPage(e.clientX, e.clientY);
-    q.t = e.timeStamp;
+    q.t = t === undefined ? e.timeStamp : t;
     q.pen = e.pointerType === 'pen';
     q.pr = e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5)
       : e.pointerType === 'mouse' && force > 0 ? forcePressure(force) : 0.5;
@@ -200,6 +200,7 @@
     drawId = e.pointerId; drawType = e.pointerType;
     hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
     drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
+    lastT = e.timeStamp;
     capture(e);
     ender = false; far = 0;
     if (P().opening()) { early.push({ evs: [raw(e)], done: false }); return; }
@@ -207,7 +208,7 @@
   }
 
   // The page has opened: strokes begun while it was opening are drawn now.
-  const raw = e => ({ clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp, pointerType: e.pointerType, pressure: e.pressure, buttons: e.buttons });
+  const raw = (e, t = e.timeStamp) => ({ clientX: e.clientX, clientY: e.clientY, timeStamp: t, pointerType: e.pointerType, pressure: e.pressure, buttons: e.buttons });
   function pageOpen() {
     const l = early;
     early = [];
@@ -462,13 +463,22 @@
     }, 250);
   }
 
+  // When each sample of a batch was taken (model.js, spread).
+  let lastT = 0;
+  function timesOf(l) {
+    const at = Elab.model.spread(l.map(ev => ev.timeStamp), lastT);
+    lastT = at[at.length - 1];
+    return at;
+  }
+
   function drawMove(e) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     if (debug !== false) debugCount(e, evs);
     const opening = early.length && early[early.length - 1].evs;
     far = Math.max(far, Math.hypot(e.clientX - drawAt.x, e.clientY - drawAt.y));
-    for (const ev of evs.length ? evs : [e]) {
-      if (opening) opening.push(raw(ev)); else P().move(pagePoint(ev));
+    const l = evs.length ? evs : [e], at = timesOf(l);
+    for (const [i, ev] of l.entries()) {
+      if (opening) opening.push(raw(ev, at[i])); else P().move(pagePoint(ev, at[i]));
       const t = Math.max(ev.timeStamp, hist[hist.length - 1].t + SAMPLE_MS);
       hist.push({ x: ev.clientX, y: ev.clientY, t });
     }
@@ -708,5 +718,5 @@
     else if (k === '1' || k === '2' || k === '3') U().selectPen(Number(k) - 1);
   }
 
-  window.Elab.input = { init, pageOpen, glideTo, fingerDrawing: () => drawType === 'touch' };
+  window.Elab.input = { init, pageOpen, glideTo, note: tracing ? note : null, fingerDrawing: () => drawType === 'touch' };
 })();

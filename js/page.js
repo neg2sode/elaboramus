@@ -10,15 +10,13 @@
   let rec = null, sh = M.sheet(), clk = M.clock(0), seq = 1, client = '';
   let list = [];                       // strokes in drawing order, each with a bbox `b`
   let undoSt = [], redoSt = [];
-  let cur = null, lastPr = 0.5;        // stroke being drawn
-  let smooth = null, lastRaw = null;   // its input smoothing (model.js smoother), and the pen's newest raw position
-  const SMOOTH_MS = 10, PRESSURE_MS = 25, MIN_STEP = 1;   // ms, ms, CSS px between kept points
-  // The Pencil's position is averaged over longer. Safari hands over 480 Pencil
-  // samples a second, but they follow straight lines between positions that
-  // change about 120 times a second (iPad, Dec 7, 2026); averaged over 10 ms,
-  // fast circles kept those corners and looked like polygons. 20 ms covers two
-  // of them, rounding the corners as a finger's line is.
-  const PEN_SMOOTH_MS = 20;
+  let cur = null;                      // stroke being drawn
+  let line = null;                     // what turns the pen's samples into its points (model.js, trace)
+  // How far to either side of a point its samples are taken from (ms). Safari
+  // hands over 480 Pencil samples a second, but they follow straight lines
+  // between positions that change about 120 times a second (iPad, Dec 7, 2026):
+  // 28 ms takes in three of those each way. Fingers give 60 to 120 a second.
+  const REACH_PEN = 28, REACH = 36, PRESSURE_MS = 15;
   const END_RUN = 16;   // CSS px at the end of a stroke that may narrow but not widen (M.settleEnd)
   let sent = 0, sendT = 0;             // points of `cur` already announced
   let erasing = null, lastQ = null;    // eraser gesture: original id -> { s, pieces: what is left, shown meanwhile }
@@ -247,11 +245,10 @@
       return;
     }
     const pen = ui().pen();
-    smooth = M.smoother(q.pen ? PEN_SMOOTH_MS : SMOOTH_MS, PRESSURE_MS);
-    lastRaw = smooth({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
-    lastPr = pen.pr ? q.pr : 0.5;
-    cur = { id: M.strokeId(client, seq++), c: pen.c, w: pen.w, pr: pen.pr, p: [q.x, q.y, lastPr] };
-    curT = [q.t || 0]; hintAt = 0;
+    line = M.trace({ reach: q.pen ? REACH_PEN : REACH, tauMs: PRESSURE_MS, unit: 1 / C.scale(), w: pen.w, pressure: pen.pr });
+    line.add({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
+    cur = { id: M.strokeId(client, seq++), c: pen.c, w: pen.w, pr: pen.pr, p: line.p };
+    hintAt = 0;
     C.setLive(cur);
     const begin = { type: 'begin', page: rec.id, id: cur.id, c: cur.c, w: cur.w, p: M.roundPoints(cur.p) };
     S.announce(begin);
@@ -262,22 +259,26 @@
   function move(q) {
     if (erasing) { eraseAt(q); return; }
     if (!cur) return;
-    const a = smooth({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 });
-    lastRaw = { x: q.x, y: q.y, pr: a.pr };
-    const p = cur.p, n = p.length;
-    const L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
-    if (L < MIN_STEP / C.scale()) return;
-    lastPr = cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w, 1 / C.scale()) : 0.5;
-    p.push(a.x, a.y, lastPr);
-    curT.push(q.t || 0);
+    if (!line.add({ x: q.x, y: q.y, pr: q.pr, t: q.t || 0 })) return;
     C.paintLive();
     hint();
     if (!sendT) sendT = setTimeout(sendPoints, 40);
   }
 
   // Where the pen is now and is predicted to be next ([x, y, …] in page
-  // units): drawn ahead of the live stroke, never kept.
-  function tip(pts) { if (cur) C.setTip(pts); }
+  // units): drawn ahead of the live stroke, never kept. The way there follows
+  // the last samples; a straight line cut the corner of every quick letter,
+  // which then moved as the stroke caught up.
+  // `pts` starts at the pen itself; the smoothed way there ends a hair beside it,
+  // and the rest moves over by as much, so the join doesn't tremble.
+  function tip(pts) {
+    if (!cur) return;
+    const way = line.ahead(), n = way.length;
+    if (!n) { C.setTip(pts); return; }
+    const dx = way[n - 2] - pts[0], dy = way[n - 1] - pts[1];
+    for (let i = 2; i + 1 < pts.length; i += 2) way.push(pts[i] + dx, pts[i + 1] + dy);
+    C.setTip(way);
+  }
 
   // New points of the live stroke, every 40 ms.
   function sendPoints() {
@@ -292,18 +293,10 @@
   function up() {
     if (cur) {
       faint([]);
-      // The stroke ends exactly where the pen lifted (smoothing trails a
-      // little), reaching it along the smoother's tail.
-      const p = cur.p;
-      if (lastRaw && smooth) {
-        for (const a of smooth.tail()) {
-          const n = p.length, L = Math.hypot(a.x - p[n - 3], a.y - p[n - 2]);
-          if (L > 0.05) p.push(a.x, a.y, cur.pr ? M.limitPressure(p[n - 1], a.pr, L, cur.w, 1 / C.scale()) : 0.5);
-        }
-      }
-      if (cur.pr) M.settleEnd(p, END_RUN / C.scale());
-      lastRaw = null;
+      line.end();
+      if (cur.pr) M.settleEnd(cur.p, END_RUN / C.scale());
       const rubbed = rubs(cur);
+      if (Elab.input.note) { const v = M.rubSpeed(cur.p, 1 / C.scale(), line.ts); if (v) Elab.input.note('zigzag at ' + v.toFixed(2) + ' px/ms' + (rubbed.length ? ': erased' : '')); }
       if (rubbed.length) {
         // A scribble: it goes, along with what it was drawn over.
         const box = M.bbox(cur);
@@ -356,7 +349,7 @@
     return w > 0 && h > 0 && w * h > 0.7 * (area(a) + area(b) - w * h);
   }
   const HINT_MS = 50;
-  let curT = [], hintAt = 0, hintT = 0, scribble = null, wary = null;
+  let hintAt = 0, hintT = 0, scribble = null, wary = null;
   // An extra on top of drawing: if it ever fails, the stroke is still kept.
   const extra = (fn, other) => { try { return fn(); } catch (e) { console.error('Elaboramus: scribble', e); return other; } };
   const faint = l => extra(() => C.setFaint(l.length ? new Set(l.map(s => s.id)) : null));
@@ -364,7 +357,7 @@
   function rubbedBy(st) {
     if (Number.parseInt(M.toHex8(st.c).slice(7), 16) < 230) return [];
     if (wary && Date.now() < wary.until && alike(M.bbox(st), wary.box)) return [];
-    return M.scribbled(st.p, list, 1 / C.scale(), curT, justWritten()).map(id => sh.strokes.get(id)).filter(Boolean);
+    return M.scribbled(st.p, list, 1 / C.scale(), line.ts, justWritten()).map(id => sh.strokes.get(id)).filter(Boolean);
   }
 
   // While scribbling, what would go if the pen lifted now shows faint. Looked at

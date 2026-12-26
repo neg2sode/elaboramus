@@ -126,6 +126,12 @@ GitHub Pages serves the site over HTTPS, which the camera, Web Crypto, wake lock
 
 Locally, `python3 tools/serve.py` in the repo (not `python3 -m http.server`: browsers then mix old and new scripts, and an iPad lost strokes that way), then `http://localhost:8000`. No build step; reload after a change. Pages are kept per address, so the ones on the Pages site don't show there (Export and Import carry them over). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
 
+**Before each local test, whoever made the change (Claude included) sets up the server:**
+
+1. See whether it is already running: `lsof -nP -iTCP:8000 -sTCP:LISTEN`. If not, start `python3 tools/serve.py` and leave it running. With no server, an iPad goes on showing the page it already has open, which looks like the change didn't work.
+2. Check that it gives out the current code at the address the iPad uses: `curl -s http://<address>:8000/js/model.js | cmp - js/model.js` prints nothing. The address is this computer's on the Wi-Fi (`ipconfig getifaddr en0`) or `<computer name>.local`.
+3. Give the tester the full address, and ask for a reload on the iPad: an open page keeps its old code until then. The GitHub Pages site and its Home Screen app have only what was pushed.
+
 ## Decisions and questions
 
 These were decided on purpose; keep them unless the owner changes them:

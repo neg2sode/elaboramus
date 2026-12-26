@@ -64,51 +64,6 @@
 
   const widthAt = (s, pr) => s.w * (0.3 + 1.4 * pr);
 
-  // ---------- input smoothing ----------
-  // An Apple Pencil reports a point every few milliseconds, each with a little
-  // noise in position and pressure, which showed as small bumps along its
-  // lines (a finger, at a point every 8–16 ms, didn't). Before a point is
-  // kept: its position is the mean of the raw points from the last `windowMs`
-  // (one point for a finger, so fingers are unchanged), and its pressure is
-  // smoothed over time with time constant `tauMs`, however often it comes.
-  // Points are {x, y, pr, t} with t in ms. Safari can hand over several
-  // Pencil points with one timestamp; read literally, no time passed between
-  // them, the pressure only moved once per batch and the width stepped at
-  // every batch (a kink every frame). So each point is taken to come at least
-  // `minDtMs` (one Pencil sample) after the one before.
-  // A raw point that repeats the one before (same place, pressure and
-  // timestamp) adds nothing and is skipped: counted, it would make time run fast. `tail()`
-  // gives the points from the last mean to the last raw point, dropping the
-  // oldest raw point each time, so a stroke ends where the pen lifted along
-  // a curve instead of a straight jump.
-  function smoother(windowMs, tauMs, minDtMs) {
-    const buf = [];
-    const minDt = minDtMs === undefined ? 4 : minDtMs;
-    let pr = null, lastT = -Infinity, last = null, out = null;
-    const mean = from => {
-      let x = 0, y = 0;
-      for (let i = from; i < buf.length; i++) { x += buf[i].x; y += buf[i].y; }
-      return { x: x / (buf.length - from), y: y / (buf.length - from), pr, t: lastT };
-    };
-    function push(q0) {
-      if (last && q0.x === last.x && q0.y === last.y && q0.pr === last.pr && q0.t === last.t) return out;
-      last = q0;
-      const q = { x: q0.x, y: q0.y, pr: q0.pr, t: Math.max(q0.t, lastT + minDt) };
-      buf.push(q);
-      while (buf.length > 1 && q.t - buf[0].t > windowMs) buf.shift();
-      if (pr === null) pr = q.pr;
-      else pr += (q.pr - pr) * (1 - Math.exp(-(q.t - lastT) / tauMs));
-      lastT = q.t;
-      return (out = mean(0));
-    }
-    push.tail = () => {
-      const pts = [];
-      for (let i = 1; i < buf.length; i++) pts.push(mean(i));
-      return pts;
-    };
-    return push;
-  }
-
   // ---------- pressure along the line ----------
   // The Pencil's pressure often rises while it slows down: at a turn, a
   // pause, or just before it lifts. The width followed it over almost no
@@ -145,6 +100,132 @@
     for (let acc = 0; s > 0 && acc < run; s--) acc += seg(s);
     for (let i = s + 1; i < n; i++) if (p[i * 3 + 2] > p[i * 3 - 1]) p[i * 3 + 2] = p[i * 3 - 1];
     return p;
+  }
+
+  // Safari can give several samples, or a whole batch, one timestamp: that of the
+  // last. Read as they stand, the pen would stop and leap, and a curve fitted
+  // over time would tremble. So samples that share a time are spread evenly
+  // from the time before it (`last`: the sample before the batch), over at most
+  // 20 ms.
+  function spread(times, last) {
+    const out = [];
+    for (let i = 0; i < times.length;) {
+      let n = 1;
+      while (i + n < times.length && times[i + n] === times[i]) n++;
+      const to = Math.max(times[i], last), from = Math.max(last, to - 20);
+      for (let k = 1; k <= n; k++) out.push(from + (to - from) * k / n);
+      last = to; i += n;
+    }
+    return out;
+  }
+
+  // ---------- from the pen's samples to a stroke ----------
+  // Raw samples {x, y, pr, t} in (`add`, t in ms), the stroke's points out (`p`,
+  // [x, y, pr, …], with their times in `ts`).
+  //
+  // Smooth first, then true to the pen. A Pencil's samples tremble a little,
+  // which showed as bumps along its lines. So each point is read off all the
+  // samples `reach` ms to either side of it, near ones counting most: the middle
+  // of a parabola fitted to them. Their mean would be as calm, but lies inside
+  // every bend, and fast letters came out small and round. (The mean of 20 ms
+  // was used until Dec 26, 2026; a parabola over 24 ms, all samples counting the
+  // same, followed the letters but trembled up to twice as much. The test
+  // "trace: never less smooth …" holds this one to the mean's calm.) Where mean
+  // and parabola differ by no more than NOISE CSS px there is no bend to keep,
+  // and the point goes to the mean.
+  //
+  // A point settles once the samples `reach` ms after it are in. Until then
+  // `ahead()` gives the way on to the pen, worked out the same way from the
+  // samples there are; it is drawn meanwhile, never kept.
+  //
+  // Points are at least MIN_STEP CSS px apart (`unit`: page units per CSS px).
+  // A stroke's line passes beside its points, not through them (see stroke
+  // geometry), cutting corners by a quarter of their height, so each point is
+  // moved outwards by as much: `held` waits for the point after it.
+  const MIN_STEP = 1, NOISE = 0.1;
+  function trace({ reach, tauMs, unit, w, pressure }) {
+    const p = [], ts = [], noise2 = (NOISE * unit) ** 2;
+    let buf = [], next = 0;              // samples, and the first that isn't settled
+    let before = null, held = null;
+    const least = d2 => d2 / (d2 + noise2);      // near 0 for a tremble, 1 for a bend
+    const read = i => {
+      const t0 = buf[i].t;
+      let n = 0, s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, x0 = 0, x1 = 0, x2 = 0, y0 = 0, y1 = 0, y2 = 0, pr = 0;
+      for (const b of buf) {
+        const t = (b.t - t0) / reach, t2 = t * t, k = 1 - t2;
+        if (k <= 0) continue;
+        n++; pr += k * b.pr;
+        s0 += k; s1 += k * t; s2 += k * t2; s3 += k * t2 * t; s4 += k * t2 * t2;
+        x0 += k * b.x; x1 += k * t * b.x; x2 += k * t2 * b.x;
+        y0 += k * b.y; y1 += k * t * b.y; y2 += k * t2 * b.y;
+      }
+      const c0 = s2 * s4 - s3 * s3, c1 = s2 * s3 - s1 * s4, c2 = s1 * s3 - s2 * s2, det = s0 * c0 + s1 * c1 + s2 * c2;
+      const a = { x: buf[i].x, y: buf[i].y, pr: pr / s0, t: t0 };
+      if (n < 3 || det < 1e-9) return a;
+      a.x = (x0 * c0 + x1 * c1 + x2 * c2) / det; a.y = (y0 * c0 + y1 * c1 + y2 * c2) / det;
+      if (Math.abs(s1) < 0.02 * s0) {              // as many samples before as after
+        const mx = x0 / s0, my = y0 / s0, dx = a.x - mx, dy = a.y - my, k = least(dx * dx + dy * dy);
+        a.x = mx + dx * k; a.y = my + dy * k;
+      }
+      return a;
+    };
+    const settle = to => {
+      if (!held) return;
+      const ax = before.x, ay = before.y, dx = to.x - ax, dy = to.y - ay, l = dx * dx + dy * dy;
+      const k = l ? Math.max(0, Math.min(1, ((held.x - ax) * dx + (held.y - ay) * dy) / l)) : 0;
+      const ex = (held.x - ax - k * dx) / 4, ey = (held.y - ay - k * dy) / 4, e = least(ex * ex + ey * ey);
+      p.push(held.x + ex * e, held.y + ey * e, held.pr); ts.push(held.t);
+      before = held; held = null;
+    };
+    const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const take = a => {
+      const last = held || before, L = far(a, last);
+      if (L < MIN_STEP * unit) return;
+      settle(a);
+      held = { x: a.x, y: a.y, pr: pressure ? limitPressure(last.pr, a.pr, L, w, unit) : 0.5, t: a.t };
+    };
+    return {
+      p, ts,
+      add(q) {
+        const last = buf[buf.length - 1], n = p.length;
+        if (!last) {
+          buf.push({ x: q.x, y: q.y, pr: q.pr, t: q.t });
+          before = { x: q.x, y: q.y, pr: pressure ? q.pr : 0.5 };
+          p.push(q.x, q.y, before.pr); ts.push(q.t);
+          return true;
+        }
+        const t = Math.max(q.t, last.t + 0.5);
+        buf.push({ x: q.x, y: q.y, pr: last.pr + (q.pr - last.pr) * (1 - Math.exp(-(t - last.t) / tauMs)), t });
+        while (t - buf[next].t >= reach) take(read(next++));
+        let old = 0;
+        while (buf[old].t <= buf[next].t - reach) old++;
+        if (old) { buf = buf.slice(old); next -= old; }
+        return p.length > n;
+      },
+      ahead() {
+        const out = held ? [held.x, held.y] : [];
+        let last = held || before;
+        for (let i = next; i < buf.length; i++) {
+          const a = read(i);
+          if (i < buf.length - 1 && far(a, last) < MIN_STEP * unit) continue;
+          out.push(a.x, a.y); last = a;
+        }
+        return out;
+      },
+      // The pen has lifted: on to where it did.
+      end() {
+        let a = null;
+        for (; next < buf.length; next++) take(a = read(next));
+        // The very end, without a tiny last step that could point anywhere.
+        const last = held || before, L = a ? far(a, last) : 0;
+        if (L > 0.05 * unit) {
+          const pr = pressure ? limitPressure(last.pr, a.pr, L, w, unit) : 0.5;
+          if (held && L < MIN_STEP * unit / 2) { held.x = a.x; held.y = a.y; }
+          else { settle(a); held = { x: a.x, y: a.y, pr, t: a.t }; }
+        }
+        if (held) { p.push(held.x, held.y, held.pr); ts.push(held.t); before = held; held = null; }
+      },
+    };
   }
 
   // ---------- tip prediction ----------
@@ -435,7 +516,21 @@
   // Loose for the scribble itself, which only reaches what was just written;
   // tight for telling shading that is already there.
   const LOOSE = { swings: 4, advance: 0.6, straight: 0.55 }, TIGHT = { swings: 6, advance: 0.3, straight: 0.75 };
-  const SWING_MIN = 10, SWING_MS = 450;
+  const SWING_MIN = 10;
+  // How fast the swings have to go, CSS px per ms, from the first turn to the
+  // last but one. Joined-up letters are zigzags too ("the", "tuf"), and only
+  // speed tells. On an iPad (5.2 CSS px per mm) this is about 105 mm a second:
+  // 1 cm swings, 11 a second, or 2 cm ones, 5 a second. Letters 1 cm tall, 8
+  // strokes a second, come to 80 mm, and ordinary ones to half that or less.
+  // With ?debug, every zigzag's speed is listed (page.js, up).
+  const RUB_SPEED = 0.55;
+  function rubSpeed(z, times) {
+    const { turns } = z, n = turns.length - 2;
+    let far = 0;
+    for (let i = 2; i <= n; i++) far += Math.abs(turns[i].a - turns[i - 1].a);
+    const ms = times[turns[n].i] - times[turns[1].i];
+    return ms > 0 ? far / ms : 0;
+  }
   function zigzag(p, unit, rule) {
     const n = p.length / 3;
     if (n < rule.swings + 1) return null;
@@ -484,14 +579,14 @@
   // Only strokes that `may(id)` allows can go; the others still tell what the
   // zigzag is.
   // Empty when it isn't a scribble, or is one that is meant to stay:
+  //  - it goes no faster than writing does;
   //  - shading: it turns back at an outline, or crosses nothing;
   //  - a quick wave along an axis;
   //  - more shading on top of shading.
   function scribbled(p, strokes, unit, times, may = () => true) {
     const z = zigzag(p, unit, LOOSE);
     if (!z) return [];
-    const last = z.turns.length - 2;
-    if (times[z.turns[last].i] - times[0] > last * SWING_MS) return [];
+    if (rubSpeed(z, times) < RUB_SPEED * unit) return [];
     const { ux, uy, turns, swing } = z, m = z.step / 2 + 6 * unit;
     const xs = turns.map(t => t.x), ys = turns.map(t => t.y);
     const X0 = Math.min(...xs) - m, X1 = Math.max(...xs) + m, Y0 = Math.min(...ys) - m, Y1 = Math.max(...ys) + m;
@@ -801,9 +896,19 @@
       f = out;
     };
     for (let k = 0; k < 2; k++) { blur(1, w, h, w); blur(w, h, w, 1); }
-    // Marching squares at one half, the inside kept on the right. An edge is
+    return contour(f, w, h, 0.5, x0, y0, u).filter(l => area(l) > 0);      // the other way round is a hole
+  }
+  function area(l) {
+    let a = 0;
+    for (let i = 0, j = l.length - 2; i < l.length; j = i, i += 2) a += l[j] * l[i + 1] - l[i] * l[j + 1];
+    return a;
+  }
+
+  // The edges of where the grid f (w × h cells of size u, from x0, y0) is over T.
+  function contour(f, w, h, T, x0, y0, u) {
+    // Marching squares, the inside kept on the right. An edge is
     // named by its cell: 2k for the side towards x + 1, 2k + 1 towards y + 1.
-    const T = 0.5, to = new Map();
+    const to = new Map();
     for (let j = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++) {
       const k = j * w + i;
       const c = (f[k] > T ? 1 : 0) | (f[k + 1] > T ? 2 : 0) | (f[k + w + 1] > T ? 4 : 0) | (f[k + w] > T ? 8 : 0);
@@ -834,11 +939,93 @@
     while (to.size) {
       const first = to.keys().next().value, loop = [];
       for (let e = first; to.has(e);) { const n = to.get(e); to.delete(e); loop.push(...point(e)); e = n; }
-      let area = 0;
-      for (let i = 0, j = loop.length - 2; i < loop.length; j = i, i += 2) area += loop[j] * loop[i + 1] - loop[i] * loop[j + 1];
-      if (area > 0) loops.push(loop);      // the other way round is a hole
+      loops.push(loop);
     }
     return loops;
+  }
+
+  // ---------- one outline turning into another ----------
+  // From the loops `a` to the loops `b`: a function of 0 … 1 that gives the
+  // loops on the way. Every place on a grid knows how far inside or outside each
+  // of the two it is; the edge on the way is where the two, mixed, come to
+  // zero. So the edge moves evenly from one to the other, flows into dents, and
+  // parts where one loop becomes several, which points travelling each to its
+  // nearest goal can't do.
+  const MORPH_CELLS = 6000;
+  function morph(a, b) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of [...a, ...b]) for (let i = 0; i < l.length; i += 2) {
+      x0 = Math.min(x0, l[i]); x1 = Math.max(x1, l[i]); y0 = Math.min(y0, l[i + 1]); y1 = Math.max(y1, l[i + 1]);
+    }
+    const u = Math.max(1e-3, Math.sqrt((x1 - x0) * (y1 - y0) / MORPH_CELLS), Math.max(x1 - x0, y1 - y0) / 400);
+    x0 -= 2.5 * u; y0 -= 2.5 * u;
+    const w = Math.ceil((x1 - x0) / u) + 4, h = Math.ceil((y1 - y0) / u) + 4;
+    const A = depth(a, w, h, x0, y0, u), B = depth(b, w, h, x0, y0, u), f = new Float32Array(w * h);
+    return e => {
+      for (let i = 0; i < f.length; i++) f[i] = A[i] + (B[i] - A[i]) * e;
+      return contour(f, w, h, 0, x0, y0, u).filter(l => Math.abs(area(l)) > 12 * u * u);     // no specks
+    };
+  }
+  // How deep inside the loops each grid point lies (negative outside).
+  function depth(loops, w, h, x0, y0, u) {
+    // In grid units, leaving out points closer together than half a cell.
+    const seg = [];
+    for (const l of loops) {
+      const q = [];
+      for (let i = 0; i < l.length; i += 2) {
+        const x = (l[i] - x0) / u, y = (l[i + 1] - y0) / u, n = q.length;
+        if (!n || Math.hypot(x - q[n - 2], y - q[n - 1]) >= 0.5) q.push(x, y);
+      }
+      for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) {
+        // Short pieces, so that where a lasso crosses itself the part inside
+        // isn't taken for the edge any further than right there.
+        const n = Math.max(1, Math.ceil(Math.hypot(q[i] - q[j], q[i + 1] - q[j + 1]))), at = (m, c) => (m === n ? q[i + c] : q[j + c] + (q[i + c] - q[j + c]) * m / n);
+        for (let m = 0; m < n; m++) seg.push(at(m, 0), at(m, 1), at(m + 1, 0), at(m + 1, 1));
+      }
+    }
+    // Inside or not, by winding: a lasso that crosses itself has no holes.
+    const wind = new Int16Array(w * h);
+    for (let s = 0; s < seg.length; s += 4) {
+      const ax = seg[s], ay = seg[s + 1], bx = seg[s + 2], by = seg[s + 3], d = by > ay ? 1 : -1;
+      for (let j = Math.ceil(Math.min(ay, by)); j < Math.max(ay, by); j++) {
+        const i = Math.max(0, Math.ceil(ax + (bx - ax) * (j - ay) / (by - ay)));
+        if (i < w) wind[j * w + i] += d;
+      }
+    }
+    for (let j = 0; j < h; j++) for (let i = 1; i < w; i++) wind[j * w + i] += wind[j * w + i - 1];
+    // The nearest piece of the edge: found first right beside the edge, then
+    // handed on from neighbour to neighbour, sweeping down and back up.
+    const best = new Float32Array(w * h).fill(Infinity), by = new Int32Array(w * h).fill(-1);
+    const offer = (i, j, s) => {
+      const d = segDist(i, j, seg[s], seg[s + 1], seg[s + 2], seg[s + 3]), k = j * w + i;
+      if (d < best[k]) { best[k] = d; by[k] = s; }
+    };
+    for (let s = 0; s < seg.length; s += 4) {
+      const c = Math.max(0, Math.floor(Math.min(seg[s], seg[s + 2])) - 1), d = Math.min(w - 1, Math.ceil(Math.max(seg[s], seg[s + 2])) + 1);
+      const e = Math.max(0, Math.floor(Math.min(seg[s + 1], seg[s + 3])) - 1), g = Math.min(h - 1, Math.ceil(Math.max(seg[s + 1], seg[s + 3])) + 1);
+      for (let j = e; j <= g; j++) for (let i = c; i <= d; i++) offer(i, j, s);
+    }
+    const inside = (i, j) => i >= 0 && j >= 0 && i < w && j < h && wind[j * w + i] !== 0;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const v = inside(i, j), k = j * w + i;      // where a lasso merely crosses itself is no edge
+      if (by[k] >= 0 && inside(i - 1, j) === v && inside(i + 1, j) === v && inside(i, j - 1) === v && inside(i, j + 1) === v) { best[k] = Infinity; by[k] = -1; }
+    }
+    const from = (i, j, di, dj) => {
+      const x = i + di, y = j + dj;
+      if (x >= 0 && y >= 0 && x < w && y < h && by[y * w + x] >= 0) offer(i, j, by[y * w + x]);
+    };
+    for (let pass = 0; pass < 2; pass++) {
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) { from(i, j, -1, 0); from(i, j, -1, -1); from(i, j, 0, -1); from(i, j, 1, -1); }
+        for (let i = w - 1; i >= 0; i--) from(i, j, 1, 0);
+      }
+      for (let j = h - 1; j >= 0; j--) {
+        for (let i = w - 1; i >= 0; i--) { from(i, j, 1, 0); from(i, j, 1, 1); from(i, j, 0, 1); from(i, j, -1, 1); }
+        for (let i = 0; i < w; i++) from(i, j, -1, 0);
+      }
+    }
+    for (let k = 0; k < best.length; k++) best[k] = (wind[k] ? 1 : -1) * Math.min(best[k], w + h) * u;
+    return best;
   }
 
   // ---------- colours ----------
@@ -1040,8 +1227,8 @@
     PAGE_W,
     exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, smoother, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled,
-    sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, lassoPick, clusters,
+    clock, order, clean, roundPoints, widthAt, spread, trace, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled, rubSpeed: (p, unit, times) => { const z = zigzag(p, unit, LOOSE); return z ? rubSpeed(z, times) / unit : 0; },
+    sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, segDist, lassoPick, clusters, morph,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,
   };

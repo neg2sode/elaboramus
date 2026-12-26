@@ -10,7 +10,7 @@
 
   const PAD_PX = 11;              // CSS px between a selection's ink and its outline
   const REACH_PX = 8;             // a touch this far outside an outline still takes it
-  const TIGHTEN_MS = 240;         // the lasso closing in on the writing
+  const TIGHTEN_MS = 340;         // the lasso closing in on the writing
   const DUP_OFFSET = 24;          // a duplicate lands this far down and right
 
   let armed = null;               // 'lasso' | 'space': what the next drag does
@@ -71,29 +71,37 @@
   }
   C.onRender(outline);
 
-  // After a lasso, the loop closes in on the writing: each of its points
-  // travels to the nearest outline.
+  // After a lasso, the loop closes in on the writing, flowing into its dents
+  // and parting into one outline a cluster (model.js, morph).
   function tighten(pts) {
     if (!sel || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const n = pts.length / 2, step = Math.max(1, Math.floor(n / 160)), from = [], to = [];
-    for (let i = 0; i < n; i += step) {
-      const x = pts[2 * i], y = pts[2 * i + 1];
-      let best = Infinity, bx = x, by = y;
-      for (const l of sel.loops) for (let j = 0; j < l.length; j += 2) {
-        const q = (l[j] - x) ** 2 + (l[j + 1] - y) ** 2;
-        if (q < best) { best = q; bx = l[j]; by = l[j + 1]; }
-      }
-      from.push(x, y); to.push(bx, by);
-    }
-    const mine = tight = { loops: [from] }, t0 = performance.now();
+    const way = M.morph([pts], sel.loops);
+    let marks = [[pts[0], pts[1]]];        // where each loop's dashes start
+    const mine = tight = { loops: [pts] }, t0 = performance.now();
     const frame = now => {
       if (tight !== mine) return;
-      const k = Math.min(1, Math.max(0, now - t0) / TIGHTEN_MS), e = 1 - (1 - k) ** 3;
-      if (k >= 1) tight = null; else mine.loops = [from.map((v, i) => v + (to[i] - v) * e)];
+      const k = Math.min(1, Math.max(0, now - t0) / TIGHTEN_MS);
+      if (k < 1) {
+        mine.loops = way(k * k * (3 - 2 * k)).map(l => startBy(l, marks));
+        marks = mine.loops.map(l => [l[0], l[1]]);
+      } else {
+        tight = null;
+        sel.loops = sel.loops.map(l => startBy(l, marks));
+      }
       outline();
       if (tight) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
+  }
+  // The same loop, starting at its point nearest to any of `marks`: a loop is
+  // traced anew each frame, and its dashes would jump if it began elsewhere.
+  function startBy(l, marks) {
+    let best = Infinity, at = 0;
+    for (let i = 0; i < l.length; i += 2) for (const [x, y] of marks) {
+      const d = (l[i] - x) ** 2 + (l[i + 1] - y) ** 2;
+      if (d < best) { best = d; at = i; }
+    }
+    return at ? [...l.slice(at), ...l.slice(0, at)] : l;
   }
   const REACH = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]];
   const touches = q => {

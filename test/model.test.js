@@ -441,48 +441,6 @@ test('ties: two different versions of a stroke with the same t settle the same i
   assert.ok(!M.put(A, { ...A.strokes.get('a:1') }), 'the same version again is a no-op');
 });
 
-test('smoother: averages a fast pen over the window, leaves a slow finger alone, smooths pressure by time', () => {
-  const pen = M.smoother(10, 25);
-  pen({ x: 0, y: 0, pr: 0.5, t: 0 });
-  pen({ x: 1, y: 0, pr: 0.5, t: 4 });
-  const a = pen({ x: 2, y: 3, pr: 0.5, t: 8 });
-  assert.equal(a.x, 1);
-  assert.equal(a.y, 1);
-  const finger = M.smoother(10, 25);
-  finger({ x: 0, y: 0, pr: 0.5, t: 0 });
-  const b = finger({ x: 5, y: 7, pr: 0.5, t: 16 });
-  assert.deepEqual([b.x, b.y], [5, 7]);
-  // A jump in pressure is followed, not copied: about 1 - e^-1 of the way after 25 ms.
-  const p = M.smoother(10, 25);
-  p({ x: 0, y: 0, pr: 0.2, t: 0 });
-  const c = p({ x: 0, y: 0, pr: 0.8, t: 25 });
-  assert.ok(Math.abs(c.pr - (0.2 + 0.6 * (1 - Math.exp(-1)))) < 1e-9);
-  // However often points come, the same time gives the same pressure.
-  const q = M.smoother(10, 25);
-  q({ x: 0, y: 0, pr: 0.2, t: 0 });
-  let d;
-  for (let t = 5; t <= 25; t += 5) d = q({ x: 0, y: 0, pr: 0.8, t });
-  assert.ok(Math.abs(d.pr - c.pr) < 1e-9);
-});
-
-test('smoother: points sharing a timestamp are spaced one sample apart', () => {
-  // Two batches of three points, each batch with one timestamp (as Safari can send).
-  const batched = M.smoother(10, 25);
-  const literal = M.smoother(10, 25, 0);     // timestamps read as given
-  const spaced = M.smoother(10, 25);
-  const prs = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
-  let a, l, b;
-  prs.forEach((pr, i) => {
-    a = batched({ x: i, y: 0, pr, t: i < 3 ? 0 : 8 });
-    l = literal({ x: i, y: 0, pr, t: i < 3 ? 0 : 8 });
-    b = spaced({ x: i, y: 0, pr, t: i * 4 });
-  });
-  // Pressure follows every point, as if they had come one sample apart, not
-  // one step per batch.
-  assert.ok(Math.abs(a.pr - b.pr) < 0.02, a.pr + ' vs ' + b.pr);
-  assert.ok(Math.abs(l.pr - b.pr) > Math.abs(a.pr - b.pr));
-});
-
 test('predict: follows a fast circle instead of shooting off along a tangent', () => {
   // A pen going round a circle of radius 50 px, four times a second, at 240 Hz.
   const R = 50, w = 2 * Math.PI * 4 / 1000;
@@ -564,6 +522,167 @@ test('clusters: a word shares an outline, writing further apart gets its own', (
   assert.equal(M.clusters([...line(100, 100, 8), ...line(100, 136, 8)], 10).length, 1);
 });
 
+// A pen as Safari gives it: a position with a little noise every `step` ms, and
+// `sub` samples on the straight line from each to the next.
+function samples(at, ms, step, sub, noise, seed = 1) {
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const gauss = () => noise * Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());
+  const out = [];
+  let a = null;
+  for (let t = 0; t <= ms; t += step) {
+    const [x, y] = at(t), b = { x: x + gauss(), y: y + gauss() };
+    if (!a) out.push({ ...b, pr: 0.5, t });
+    else for (let i = 1; i <= sub; i++) out.push({ x: a.x + (b.x - a.x) * i / sub, y: a.y + (b.y - a.y) * i / sub, pr: 0.5, t: t - step + step * i / sub });
+    a = b;
+  }
+  return out;
+}
+function traced(l, reach) {
+  const tr = M.trace({ reach, tauMs: 15, unit: 1, w: 2, pressure: true });
+  for (const q of l) tr.add(q);
+  tr.end();
+  return tr;
+}
+// What strokes were made of until Dec 26, 2026: the mean of the last 20 ms
+// (10 for a finger), samples counted as at least 4 ms apart. The owner's
+// standard for smoothness.
+function meant(l, ms) {
+  const buf = [], p = [];
+  let t = -Infinity;
+  for (const q of l) {
+    t = Math.max(q.t, t + 4); buf.push({ x: q.x, y: q.y, t });
+    while (buf.length > 1 && t - buf[0].t > ms) buf.shift();
+    const x = buf.reduce((s, b) => s + b.x, 0) / buf.length, y = buf.reduce((s, b) => s + b.y, 0) / buf.length, n = p.length;
+    if (!n || Math.hypot(x - p[n - 3], y - p[n - 2]) >= 1) p.push(x, y, 0.5);
+  }
+  return p;
+}
+// How far a line is from the true path (rms, px), and how much it trembles: its
+// direction against the path's, slow drifts left out (rms, degrees).
+function judge(p, at, ms) {
+  const q = M.sampleStroke({ p, w: 2 }), line = [], off = [], turn = [];
+  for (let i = 0; i < q.length; i += 3) { const l = line[line.length - 1]; if (!l || Math.hypot(q[i] - l[0], q[i + 1] - l[1]) >= 0.7) line.push([q[i], q[i + 1]]); }
+  let j = 0;
+  for (let i = 1; i < line.length - 1; i++) {
+    let best = Infinity, bj = j;
+    for (let k = Math.max(0, j - 10); k < Math.min(ms * 2, j + 90); k++) { const [x, y] = at(k / 2), d = Math.hypot(x - line[i][0], y - line[i][1]); if (d < best) { best = d; bj = k; } }
+    j = bj;
+    if (j < 80 || j > ms * 2 - 120) continue;
+    const a = at(j / 2 - 0.5), b = at(j / 2 + 0.5), d = Math.atan2(line[i + 1][1] - line[i - 1][1], line[i + 1][0] - line[i - 1][0]) - Math.atan2(b[1] - a[1], b[0] - a[0]);
+    off.push(best); turn.push(Math.atan2(Math.sin(d), Math.cos(d)) * 180 / Math.PI);
+  }
+  const rms = l => Math.sqrt(l.reduce((s, v) => s + v * v, 0) / l.length);
+  return { off: rms(off), tremble: rms(turn.map((v, i) => { const l = turn.slice(Math.max(0, i - 5), i + 6); return v - l.reduce((s, x) => s + x, 0) / l.length; })) };
+}
+const hands = {
+  slow: t => [0.06 * t + 6 * Math.cos(0.008 * t), -8 * Math.sin(0.008 * t)],
+  normal: t => [0.08 * t + 7 * Math.cos(0.022 * t), -10 * Math.sin(0.022 * t)],
+  fast: t => [0.13 * t + 9 * Math.cos(0.045 * t), -12 * Math.sin(0.045 * t)],
+  tall: t => [0.1 * t + 6 * Math.cos(0.044 * t), -28 * Math.sin(0.044 * t)],
+};
+
+test('trace: never less smooth than the mean it replaced, and closer to the pen when it writes fast', () => {
+  for (const [name, step, sub, reach, ms] of [['Pencil, 480 a second', 8.333, 4, 28, 20], ['Pencil, 240 a second', 8.333, 2, 28, 20], ['finger, 120 a second', 8.333, 1, 36, 10]]) {
+    for (const noise of [0.06, 0.15, 0.3]) for (const [hand, at] of Object.entries(hands)) {
+      const sum = { a: 0, b: 0, x: 0, y: 0 };
+      for (let k = 1; k <= 8; k++) {
+        const l = samples(at, 900, step, sub, noise, 1000 * k + 7), now = judge(traced(l, reach).p, at, 900), was = judge(meant(l, ms), at, 900);
+        sum.a += now.tremble / 8; sum.b += was.tremble / 8; sum.x += now.off / 8; sum.y += was.off / 8;
+      }
+      const what = `${name}, noise ${noise}, ${hand}: trembles ${sum.a.toFixed(2)}, was ${sum.b.toFixed(2)}; off ${sum.x.toFixed(2)}, was ${sum.y.toFixed(2)}`;
+      assert.ok(sum.a <= sum.b * 1.02, what);
+      if (hand === 'fast' || hand === 'tall') assert.ok(sum.x < sum.y * 0.9, what);
+    }
+  }
+});
+
+test('spread: samples that share a timestamp are taken evenly, and the line stays as smooth', () => {
+  assert.deepEqual(M.spread([10, 10, 10, 10], 2), [4, 6, 8, 10]);
+  assert.deepEqual(M.spread([4, 4, 8, 8], 0), [2, 4, 6, 8]);
+  assert.deepEqual(M.spread([3, 5, 9], 1), [3, 5, 9]);
+  assert.deepEqual(M.spread([500, 500], 2), [490, 500]);                     // after a rest
+  assert.deepEqual(M.spread([5], 5), [5]);
+  for (const size of [2, 4, 8]) {
+    const l = samples(hands.fast, 900, 8.333, 4, 0.1), even = judge(traced(l, 28).p, hands.fast, 900).tremble;
+    let last = 0;
+    for (let i = 1; i < l.length; i += size) {
+      const batch = l.slice(i, i + size), at = M.spread(batch.map(() => batch[batch.length - 1].t), last);
+      batch.forEach((q, k) => { q.t = at[k]; });
+      last = at[at.length - 1];
+    }
+    assert.ok(judge(traced(l, 28).p, hands.fast, 900).tremble < even * 1.05 + 0.01, size + ' at a time');
+  }
+});
+
+test('trace: starts and ends where the pen did, and the ink ahead of it reaches the pen and hardly moves later', () => {
+  for (const at of Object.values(hands)) {
+    const l = samples(at, 700, 8.333, 4, 0.06), tr = M.trace({ reach: 28, tauMs: 15, unit: 1, w: 2, pressure: true }), seen = [];
+    l.forEach((q, i) => {
+      tr.add(q);
+      if (i < 30) return;
+      const a = tr.ahead(), n = a.length;
+      assert.ok(Math.hypot(a[n - 2] - q.x, a[n - 1] - q.y) < 0.6, 'reaches the pen');
+      if (i < l.length - 30) for (let k = 0; k < n; k += 2) seen.push([a[k], a[k + 1]]);
+    });
+    tr.end();
+    const p = tr.p, n = p.length, last = l[l.length - 1], q = M.sampleStroke({ p, w: 2 });
+    assert.equal(tr.ts.length * 3, n);
+    assert.deepEqual([p[0], p[1]], [l[0].x, l[0].y]);
+    assert.ok(Math.hypot(p[n - 3] - last.x, p[n - 2] - last.y) < 0.6);
+    for (const [x, y] of seen) {
+      let d = Infinity;
+      for (let i = 3; i < q.length; i += 3) d = Math.min(d, M.segDist(x, y, q[i - 3], q[i - 2], q[i], q[i + 1]));
+      assert.ok(d < 0.8, 'moved by ' + d.toFixed(2));
+    }
+  }
+});
+
+test('trace: a tap is a dot; without pressure the width never changes; a jump in pressure comes gently', () => {
+  const o = { reach: 28, tauMs: 15, unit: 1, w: 2, pressure: true };
+  const dot = M.trace(o);
+  dot.add({ x: 5, y: 6, pr: 0.4, t: 0 });
+  dot.end();
+  assert.deepEqual(dot.p, [5, 6, 0.4]);
+  const flat = M.trace({ ...o, pressure: false });
+  for (let i = 0; i < 40; i++) flat.add({ x: 3 * i, y: i * i / 9, pr: i / 40, t: 4 * i });
+  flat.end();
+  assert.ok(M.uniform({ p: flat.p, w: 2 }));
+  const push = M.trace(o);
+  for (let i = 0; i < 80; i++) push.add({ x: 2 * i, y: 0, pr: i < 40 ? 0.2 : 0.8, t: 4 * i });
+  push.end();
+  const pr = push.p.filter((v, i) => i % 3 === 2);
+  pr.forEach((v, i) => assert.ok(!i || (v >= pr[i - 1] - 1e-9 && v - pr[i - 1] < 0.1), 'pressure steps: ' + v));
+  assert.ok(pr[pr.length - 1] > 0.75);
+});
+
+test('morph: starts at one outline, ends at the other, and moves steadily between, dents and all', () => {
+  const circle = (cx, cy, r) => { const l = []; for (let i = 0; i < 120; i++) l.push(cx + r * Math.cos(i / 120 * 6.2832), cy + r * Math.sin(i / 120 * 6.2832)); return l; };
+  const area = ls => ls.reduce((s, l) => { let a = 0; for (let i = 0, j = l.length - 2; i < l.length; j = i, i += 2) a += l[j] * l[i + 1] - l[i] * l[j + 1]; return s + Math.abs(a) / 2; }, 0);
+  const u = [150, 150, 250, 150, 250, 250, 220, 250, 220, 180, 180, 180, 180, 250, 150, 250];       // a deep dent
+  const far = (ls, ms) => Math.max(...ls.flatMap(l => { const o = []; for (let i = 0; i < l.length; i += 2) o.push(Math.min(...ms.map(m => { let d = Infinity; for (let j = 0, k = m.length - 2; j < m.length; k = j, j += 2) d = Math.min(d, Math.hypot(l[i] - m[j], l[i + 1] - m[j + 1]), M.segDist(l[i], l[i + 1], m[k], m[k + 1], m[j], m[j + 1])); return d; }))); return o; }));
+  const lasso = circle(200, 200, 110);
+  for (const to of [[u], [circle(150, 200, 20), circle(250, 200, 25)]]) {
+    const way = M.morph([lasso], to);
+    assert.equal(way(0).length, 1);
+    assert.ok(far(way(0), [lasso]) < 1, 'starts at the lasso');
+    assert.equal(way(1).length, to.length);
+    assert.ok(far(way(1), to) < 2, 'ends at the outline: ' + far(way(1), to));
+    // Between two frames no part of the edge travels much further than its share.
+    let was = way(0), a = area(was);
+    for (let e = 0.05; e <= 1.0001; e += 0.05) {
+      const now = way(Math.min(1, e)), b = area(now);
+      assert.ok(b < a + 1, 'only ever closes in');
+      assert.ok(a - b < area([lasso]) * 0.2, 'no leaps');
+      was = now; a = b;
+    }
+  }
+  // A lasso that crosses itself (its ends overlap) leaves no hole.
+  for (const n of [10, 30, 60]) {
+    const way = M.morph([[...lasso, ...circle(200, 200, 100).slice(0, n * 2)]], [u]);
+    for (const e of [0, 0.02, 0.1, 0.3, 0.6]) assert.equal(way(e).length, 1, `${n} points over, at ${e}`);
+  }
+});
+
 // ---------- scribble to erase ----------
 // A hand-like path through corners: points every 4 units, with a little wobble.
 let wob = 0;
@@ -600,10 +719,22 @@ test('scribble: a zigzag over a word takes the whole word, whichever way it swin
 
 test('scribble: one letter, a dot, a short line; and the same when zoomed out', () => {
   const o = ring(100, 100, 9), line = ink([[80, 200], [120, 200]]);
-  assert.deepEqual(rub(updown(85, 115, 84, 116, 7), [o, line]), [o.id]);
-  assert.deepEqual(rub(updown(76, 124, 186, 214, 8), [o, line]), [line.id]);
+  assert.deepEqual(rub(updown(85, 115, 84, 116, 7), [o, line], 280), [o.id]);
+  assert.deepEqual(rub(updown(76, 124, 186, 214, 8), [o, line], 280), [line.id]);
   const w = word(100, 100);
-  assert.deepEqual(rub(updown(92, 212, 96, 146, 14), w, 700, 2), ids(w));
+  assert.deepEqual(rub(updown(92, 212, 96, 146, 14), w, 350, 2), ids(w));
+});
+
+test('scribble: only faster than anyone writes', () => {
+  // Joined-up zigzag letters, tall ones 50 px (1 cm), over what was just written.
+  const w = word(100, 100), p = updown(92, 212, 96, 146, 14);
+  assert.deepEqual(rub(p, w, 1700), [], '8 strokes a second, in a great hurry');
+  assert.deepEqual(rub(p, w, 1400), []);
+  assert.deepEqual(rub(p, w, 800), ids(w));
+  // Zoomed in, the same hand covers less of the page: the same answer.
+  const small = p.map((v, i) => (i % 3 === 2 ? v : v / 3)), sw = w.map(s => ({ ...s, b: null, p: s.p.map((v, i) => (i % 3 === 2 ? v : v / 3)) }));
+  assert.deepEqual(rub(small, sw, 800, 1 / 3), ids(w));
+  assert.deepEqual(rub(small, sw, 1700, 1 / 3), []);
 });
 
 test('scribble: writing is never one, even on top of other ink', () => {
@@ -660,10 +791,10 @@ test('scribble: the hint never shows part way through shading or a wave, and onl
 
 test('scribble: a quick, rough one is enough', () => {
   const w = word(100, 100), after = word(230, 100), all = [...w, ...after];
-  assert.deepEqual(rub(updown(96, 208, 98, 142, 6).slice(0, -30), [...w]), ids(w));                                    // few, wide swings
-  assert.deepEqual(rub(sideways(92, 212, 108, 138, 4), all), ids(w));                                                // back and forth twice
-  assert.deepEqual(rub(path(curve(t => [98 + t * 5 + 9 * Math.cos(t), 120 + 24 * Math.sin(t)], 0, 22, 120)), all), ids(w)); // loops
-  assert.deepEqual(rub(sideways(92, 212, 118, 140, 5), all), ids(w));                                                // the lower half
+  assert.deepEqual(rub(updown(96, 208, 98, 142, 6).slice(0, -30), [...w], 350), ids(w));                                    // few, wide swings
+  assert.deepEqual(rub(sideways(92, 212, 108, 138, 4), all, 450), ids(w));                                                // back and forth twice
+  assert.deepEqual(rub(path(curve(t => [98 + t * 5 + 9 * Math.cos(t), 120 + 24 * Math.sin(t)], 0, 22, 120)), all, 450), ids(w)); // loops
+  assert.deepEqual(rub(sideways(92, 212, 118, 140, 5), all, 600), ids(w));                                                // the lower half
 });
 
 test('scribble: only strokes it may take go, and the others still show it is shading', () => {
