@@ -690,3 +690,38 @@ test('scribble: writing on, letter after letter, never takes the letters before'
   assert.deepEqual(rub(path([[95, 146], [212, 146]]), w), []);
   assert.deepEqual(rub(updown(95, 212, 145, 157, 16), w), []);                       // a wavy underline
 });
+
+// ---------- the two-finger tap ----------
+test('two-finger tap: lands together, stays put, lifts soon', () => {
+  const tap = (f) => { const t = M.twoTap(); return f(t); };
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0), t.landed(2, 60, 0, 40), t.lifted(1, 200) || t.lifted(2, 230))), true);
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0), t.lifted(1, 100))), false, 'one finger');
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0), t.landed(2, 60, 0, 40), t.landed(3, 90, 0, 50), t.lifted(1, 90) || t.lifted(2, 95) || t.lifted(3, 99))), false, 'three fingers');
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0), t.landed(2, 60, 0, 40), t.moved(2, 60, 12), t.lifted(1, 90) || t.lifted(2, 95))), false, 'a scroll');
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0), t.landed(2, 60, 0, 40), t.lifted(1, 90) || t.lifted(2, 600))), false, 'held');
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0), t.landed(2, 60, 0, 300), t.lifted(1, 350) || t.lifted(2, 360))), false, 'one after the other');
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0), t.landed(2, 60, 0, 40), t.lifted(1, 90, true) || t.lifted(2, 95))), false, 'cancelled');
+  assert.equal(tap(t => (t.landed(1, 0, 0, 0, true), t.landed(2, 60, 0, 40, true), t.lifted(1, 90) || t.lifted(2, 300))), false, 'a palm by the Pencil');
+});
+
+test('two-finger tap: a resting palm does not spoil it', () => {
+  const t = M.twoTap();
+  t.landed(9, 0, 0, 0);
+  t.landed(1, 500, 0, 900); t.landed(2, 560, 0, 920);
+  assert.equal(t.lifted(1, 1000) || t.lifted(2, 1010), true);
+});
+
+test('two-finger tap: every one of a quick run counts, though they overlap', () => {
+  const t = M.twoTap();
+  let id = 0, n = 0, left = null;
+  for (let k = 0; k < 12; k++) {
+    const at = k * 150, a = ++id, b = ++id;
+    if (t.landed(a, 0, 0, at)) n++;
+    if (left && t.lifted(left, at + 10)) n++;       // the tap before's last finger lifts late
+    if (t.landed(b, 60, 0, at + 20)) n++;
+    if (t.lifted(a, at + 90)) n++;
+    left = b;
+  }
+  if (t.lifted(left, 12 * 150)) n++;
+  assert.equal(n, 12);
+});

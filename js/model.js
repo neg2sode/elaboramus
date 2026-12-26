@@ -646,6 +646,45 @@
     return { id: s.id, c: s.c, w: s.w, p };
   }
 
+  // ---------- the two-finger tap ----------
+  // Two fingers land together, stay put and lift soon after. Told apart here,
+  // on the events' own times (a busy page handles them late), whatever else the
+  // fingers set off meanwhile. In quick tapping the next tap often lands before
+  // the last finger of this one is up: this one counts then, and that finger
+  // no longer matters. `landed` and `lifted` return true when a tap is complete.
+  const TWO_TAP = { join: 250, ms: 500, brief: 250, move: 10 };   // ms, ms, ms by a hovering Pencil, CSS px
+  function twoTap() {
+    let g = null;
+    const good = t => g.ok && g.n === 2 && t - g.t0 <= (g.brief ? TWO_TAP.brief : TWO_TAP.ms);
+    return {
+      landed(id, x, y, t, brief) {
+        let done = false;
+        if (g && g.n === 2 && g.down.size === 1) { done = good(t); g = null; }
+        // Fingers down for longer (a resting palm, a lift that never came) are no part of this tap.
+        if (!g || t - g.t0 > TWO_TAP.ms) g = { n: 0, t0: t, ok: true, brief: false, down: new Map() };
+        g.n++;
+        if (g.n > 2 || t - g.t0 > TWO_TAP.join) g.ok = false;
+        if (brief) g.brief = true;
+        g.down.set(id, [x, y]);
+        return done;
+      },
+      moved(id, x, y) {
+        const p = g && g.down.get(id);
+        if (p && Math.hypot(x - p[0], y - p[1]) > TWO_TAP.move) g.ok = false;
+      },
+      lifted(id, t, cancelled) {
+        if (!g || !g.down.delete(id)) return false;
+        if (cancelled) g.ok = false;
+        if (g.down.size) return false;
+        const done = good(t);
+        g = null;
+        return done;
+      },
+      pending: () => !!g && g.ok && g.n === 2,     // so far, this is one
+      reset() { g = null; },
+    };
+  }
+
   // Point in polygon (flat [x, y, x, y, ...]), even-odd rule.
   function inPolygon(x, y, poly) {
     let inside = false;
@@ -1002,7 +1041,7 @@
     exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, smoother, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled,
-    sheet, change, put, erase, merge, maxT, applyPairs, translate, inPolygon, lassoPick, clusters,
+    sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, lassoPick, clusters,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,
   };

@@ -41,16 +41,25 @@
     return 'Computer';
   }
 
+  // Strokes begun while a page is opening are held by input.js, and drawn once it is open.
+  let opening = false;
   async function open(r, clientId) {
+    opening = true;
+    try { await load(r, clientId); } finally { if (opening) opened(); }
+  }
+  function opened() { opening = false; if (Elab.input) Elab.input.pageOpen(); }
+
+  async function load(r, clientId) {
     client = clientId;
-    const data = await S.loadPage(r.id);
+    // Everything is read before the page counts as open: a stroke begun between
+    // two reads was thrown away by the second.
+    const [data, saved] = await Promise.all([S.loadPage(r.id), S.kvGet('undo:' + r.id)]);
     rec = r;
     sh = M.sheet();
     for (const s of data.strokes) sh.strokes.set(s.id, s);
     for (const [id, t] of data.gone) sh.gone.set(id, t);
     clk = M.clock(Math.max(r.clock || 0, M.maxT(sh)));
     seq = M.nextSeq([...sh.strokes.keys(), ...sh.gone.keys()], client);
-    const saved = await S.kvGet('undo:' + r.id);
     undoSt = saved && Array.isArray(saved.undo) ? saved.undo : [];
     redoSt = saved && Array.isArray(saved.redo) ? saved.redo : [];
     undoDirty = false;
@@ -72,6 +81,7 @@
     rebuild();
     C.setView(r.view);
     ui().refresh();
+    opened();
     joinMesh();
   }
 
@@ -499,27 +509,39 @@
   const pairsOf = e => e.pairs || (e.kind === 'add' ? e.strokes.map(x => [null, x]) : e.strokes.map(x => [x, null]));
 
   const busy = () => !!(cur || erasing);
-  function undo() {
-    if (!rec || busy() || !undoSt.length) return;
-    const e = undoSt.pop();
-    if (scribble && scribble.entry === e) wary = { box: scribble.box, until: Date.now() + WARY_MS };
-    const ch = M.change();
-    M.applyPairs(sh, pairsOf(e), true, clk.next(), ch);
-    commit(ch);
-    redoSt.push(e);
+  // A step that changes nothing on the page (someone else has already erased
+  // that stroke, say) is passed over, so every undo and redo shows.
+  function step(from, to, back) {
+    if (!rec || busy() || !from.length) return;
+    let shows = false;
+    while (from.length && !shows) {
+      const e = from.pop();
+      if (back && scribble && scribble.entry === e) wary = { box: scribble.box, until: Date.now() + WARY_MS };
+      const ch = M.change();
+      M.applyPairs(sh, pairsOf(e), back, clk.next(), ch);
+      commit(ch);
+      to.push(e);
+      shows = ch.ops.some(op => op.k === 'put' || op.k === 'del');
+    }
     undoDirty = true; queueSave();
     ui().refresh();
   }
-  function redo() {
-    if (!rec || busy() || !redoSt.length) return;
-    const e = redoSt.pop();
-    const ch = M.change();
-    M.applyPairs(sh, pairsOf(e), false, clk.next(), ch);
-    commit(ch);
-    undoSt.push(e);
-    undoDirty = true; queueSave();
-    ui().refresh();
+  // Where the next undo (or redo) shows: the boxes of the strokes it changes, or null.
+  function nextBoxes(back) {
+    const st = back ? undoSt : redoSt;
+    for (let i = st.length - 1; i >= 0; i--) {
+      const out = [];
+      for (const [b, a] of pairsOf(st[i])) {
+        const to = back ? b : a, from = back ? a : b;
+        if (!to && !(from && sh.strokes.has(from.id))) continue;    // already gone
+        for (const s of [from, to]) if (s) out.push(M.bbox(s));
+      }
+      if (out.length) return out;
+    }
+    return null;
   }
+  const undo = () => step(undoSt, redoSt, true);
+  const redo = () => step(redoSt, undoSt, false);
 
   // ---------- page record: edited time, clock, view, name, thumbnail ----------
   // At most 1 s after the first unsaved change, even while scrolling continues.
@@ -581,7 +603,7 @@
   }
 
   window.Elab.page = {
-    open, close, down, move, tip, up, cancel, undo, redo, edit, flush, saveThumb,
+    open, close, down, move, tip, up, cancel, undo, redo, nextBoxes, edit, flush, saveThumb,
     onChange(fn) { changeFns.push(fn); },
     connect: transport => (session ? session.connect(transport) : null),
     setHub: on => session && session.setHub(on),
@@ -609,6 +631,7 @@
     },
     viewChanged: queueSave,
     current: () => rec,
+    opening: () => opening,
     strokes: () => list,
     exportData: () => M.exportPage({ ...rec, clock: clk.t }, sh),
     canUndo: () => undoSt.length > 0,

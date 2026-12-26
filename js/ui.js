@@ -407,8 +407,63 @@
   function armLasso() { X.arm('lasso'); toast('Draw a loop to select'); }
   function armSpace(y) { X.arm('space', y); toast('Drag down to add space'); }
 
-  const undo = () => { X.end(); P.undo(); };
-  const redo = () => { X.end(); P.redo(); };
+  const undo = () => { X.end(); stepBack(true); };
+  const redo = () => { X.end(); stepBack(false); };
+
+  // Undo never changes ink that can't be seen. When the next step is off
+  // screen, an arrow points to it and nothing else happens; undoing again, or
+  // tapping the arrow, goes there and undoes it. Left alone, the arrow goes away.
+  const ARROW_MS = 5000, GO_MS = 320, SEE_MS = 140;
+  let arrow = null, arrowT = 0;               // { back, box }
+  const seen = b => {
+    const { w, h } = C.size(), p = C.toScreen(b[0], b[1]), q = C.toScreen(b[2], b[3]);
+    const over = (a, z, len) => Math.min(z, len) - Math.max(a, 0) >= Math.min(16, (z - a) / 2);
+    return over(p.x, q.x, w) && over(p.y, q.y, h);
+  };
+  function nearest(boxes) {
+    const { w, h } = C.size(), c = C.toPage(w / 2, h / 2);
+    const far = b => Math.hypot((b[0] + b[2]) / 2 - c.x, (b[1] + b[3]) / 2 - c.y);
+    return boxes.reduce((a, b) => (far(b) < far(a) ? b : a));
+  }
+  function stepBack(back) {
+    const boxes = P.drawing() ? null : P.nextBoxes(back);
+    if (!boxes || boxes.some(seen)) { hideArrow(); back ? P.undo() : P.redo(); return; }
+    if (arrow && arrow.back === back) { goAndStep(); return; }
+    arrow = { back, box: nearest(boxes) };
+    $('undo-arrow').setAttribute('aria-label', back ? 'Go to the last change and undo it' : 'Go to the next change and redo it');
+    $('undo-arrow').hidden = false;
+    placeArrow();
+    clearTimeout(arrowT);
+    arrowT = setTimeout(hideArrow, ARROW_MS);
+  }
+  function goAndStep() {
+    if (!arrow) return;
+    const { back, box } = arrow, { w, h } = C.size(), k = C.scale(), at = C.scroll();
+    clearTimeout(arrowT);
+    arrowT = setTimeout(hideArrow, ARROW_MS);   // still there if a touch stops the glide
+    const x = at.x + C.toScreen((box[0] + box[2]) / 2, 0).x - w / 2, y = Math.max(0, (box[1] + box[3]) / 2 * k - h / 2);
+    I.glideTo(x, y, calm() ? 0 : GO_MS, () => {
+      const id = P.current() && P.current().id;
+      hideArrow();
+      setTimeout(() => {                        // seen first, then undone
+        if (!id || !P.current() || P.current().id !== id) return;
+        back ? P.undo() : P.redo();
+      }, SEE_MS);
+    });
+  }
+  function hideArrow() { clearTimeout(arrowT); arrow = null; $('undo-arrow').hidden = true; }
+  // At the edge of the window nearest the change, clear of the toolbar.
+  function placeArrow() {
+    if (!arrow) return;
+    const { w, h } = C.size(), b = arrow.box, t = C.toScreen((b[0] + b[2]) / 2, (b[1] + b[3]) / 2), m = 48;
+    const x = Math.min(w - m, Math.max(m, t.x));
+    let y = Math.min(h - m, Math.max(m, t.y));
+    const bar = $('bar').getBoundingClientRect(), gap = 34;
+    if (x > bar.left - gap && x < bar.right + gap && y > bar.top - gap && y < bar.bottom + gap) y = bar.top > h / 2 ? bar.top - gap : bar.bottom + gap;
+    const el = $('undo-arrow');
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.firstElementChild.style.transform = 'rotate(' + (Math.atan2(t.y - y, t.x - x) * 180 / Math.PI + 90) + 'deg)';
+  }
 
   // ---------- people ----------
   // A quiet grey dot on the page menu button while anyone else is connected.
@@ -669,6 +724,7 @@
     closePanel();
     closeEraser();
     closeTapMenu();
+    hideArrow();
     B.close();
     X.end();
     if (cur) { if (Elab.pair.busy()) Elab.pair.cancel(); await P.close(); peersChanged([]); }
@@ -1000,6 +1056,9 @@
       else if (a === 'space') armSpace(at.y);
     });
     C.onRender(placeSelMenu);
+    C.onRender(placeArrow);
+    P.onAction(hideArrow);
+    tap($('undo-arrow'), goAndStep);
     $('scroller').addEventListener('scroll', () => { if (tapOpen()) closeTapMenu(); }, { passive: true });
     tap($('m-export'), () => {
       const row = $('export-row');
