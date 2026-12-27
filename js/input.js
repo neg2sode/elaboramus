@@ -10,7 +10,9 @@
 
    With a selection, a drag that starts inside the loop moves it; a tap
    outside ends it (a Pencil stroke outside ends it and draws). After Select
-   or Add space, the next drag is a lasso or adds space (select.js).
+   or Add space, the next drag is a lasso or adds space (select.js). While any
+   of these is under way, another finger scrolls (two zoom), and the lasso or
+   what is being moved stays with the finger or Pencil that has it.
 
    Palm rejection: a touch is ignored when it starts near the Pencil
    (within PALM_NEAR) while the Pencil is down or hovering, or within PALM_MS
@@ -58,6 +60,7 @@
   let fling = 0;
   let tg = null;                      // Safari trackpad pinch
   let claimId = null, claimType = '';  // pointer handed to the selection (lasso, move, space)
+  let claimAt = null;                 // where it is: {x, y} in the window, {px, py} on the page when last told
   let force = 0;                      // Force Touch trackpad: last webkitForce, 0 when unknown
   let forceSeen = false;              // this Mac reports force
   let penAt = -Infinity;              // last time the Pencil touched, moved or hovered
@@ -111,7 +114,7 @@
     sc.addEventListener('webkitmouseforcechanged', e => { force = e.webkitForce; forceSeen = true; });
     for (const t of ['webkitmouseforcewillbegin', 'webkitmouseforcedown']) sc.addEventListener(t, e => e.preventDefault());
     addEventListener('keydown', key);
-    C.onFrame(() => { if (trackDue) track(); });
+    C.onFrame(() => { if (trackDue) track(); follow(); });
   }
 
   // Behind ?debug: what became of each pointer that landed, for finding out on
@@ -170,7 +173,7 @@
       U().pencilSeen();
       // The palm landed first: drop its stroke and any pan.
       if (drawId !== null) dropDraw();
-      if (claimId !== null) { claimType === 'touch' ? X().cancel() : X().up(); claimId = null; }
+      if (claimId !== null) { if (claimType === 'touch') { claimId = null; X().cancel(); } else endClaim(); }
       touches.clear(); g = null; tap = null; clearTimeout(longT);
       twoTap.reset(); penOff = false; refused.clear();
       release();
@@ -183,7 +186,25 @@
     startDraw(e);
     ender = k === 'swallow';
   }
-  function claim(e) { note(e.pointerType + ' has the selection'); claimId = e.pointerId; claimType = e.pointerType; capture(e); }
+  function claim(e) { note(e.pointerType + ' has the selection'); claimId = e.pointerId; claimType = e.pointerType; claimedAt(e.clientX, e.clientY); capture(e); }
+  function claimedAt(x, y) { const q = C.toPage(x, y); claimAt = { x, y, px: q.x, py: q.y }; }
+  // Once per frame, after the page has scrolled: where the pointer that has the
+  // selection is on the page now, even if it was held still. Its own moves wait
+  // for this too: told apart from the scrolling, they made the lasso a staircase.
+  function follow() {
+    if (claimId === null) return;
+    const { x, y, px, py } = claimAt, q = C.toPage(x, y);
+    if (Math.hypot(q.x - px, q.y - py) * C.scale() < 0.5) return;
+    claimedAt(x, y);
+    X().move(q);
+  }
+  // The selection's pointer has lifted: bring it up to date, then let it end.
+  function endClaim() {
+    if (trackDue) track();
+    follow();
+    claimId = null;
+    X().up();
+  }
   function endDraw() {
     drawId = null; drawType = '';
     if (early.length) early[early.length - 1].done = true;
@@ -245,7 +266,7 @@
     const l = [...e.touches];
     if (!l.some(t => t.touchType === 'direct') || l.some(t => t.touchType === 'stylus')) return;
     if (drawId !== null && drawType === 'pen') endDraw();
-    else if (claimedBy() === 'pen') { claimId = null; X().up(); }
+    else if (claimedBy() === 'pen') endClaim();
     else return;
     note('pen lift was missing');
     if (shut && down_.has(shut.pointerId)) touchDown(shut);
@@ -275,15 +296,30 @@
 
   function undoTap() { U().undo(); U().undoHintSeen(); }
 
+  // A finger that lands while another pointer has the selection scrolls the
+  // page, in either mode; it never draws, taps or opens a menu.
+  function scrollBeside(e) {
+    if (e.clientY > innerHeight - BOTTOM) { note('  ignored: bottom edge'); return; }
+    note('  scrolls beside the selection');
+    stopFling();
+    clearTimeout(longT);
+    tap = null;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
+    capture(e);
+    regrab();
+  }
+
   function touchDown(e) {
-    if ((drawId !== null && drawType !== 'touch') || claimedBy() === 'pen') { shut = e; note('  ignored: pen drawing'); return; }   // a palm while the Pencil draws
     const now = performance.now(), near = Math.hypot(e.clientX - penX, e.clientY - penY) < PALM_NEAR;
+    // A palm while the Pencil draws. While it selects, a finger further away scrolls.
+    if ((drawId !== null && drawType !== 'touch') || (claimedBy() === 'pen' && near)) { shut = e; note('  ignored: pen drawing'); return; }
+    if (claimedBy() === 'pen') { scrollBeside(e); return; }
     const palm = near && now - penAt < PALM_MS;                // a palm by the Pencil
     if (!(near && now - inkAt < PALM_MS) &&
         twoTap.landed(e.pointerId, e.clientX, e.clientY, e.timeStamp, palm)) undoTap();
-    if (claimId !== null) return;                             // a selection gesture is under way
     if (palm) { refused.set(e.pointerId, { x: e.clientX, y: e.clientY, from: null }); note('  ignored for now: by the pen'); return; }
     if (e.clientY > innerHeight - BOTTOM && (!fingerDraws() || touches.size)) { note('  ignored: bottom edge'); return; }
+    if (claimId !== null) { scrollBeside(e); return; }
     stopFling();
     if (!touches.size && drawId === null) {
       // In Finger mode a touch outside a selection ends it; in Apple Pencil
@@ -333,7 +369,7 @@
         if (!tap || tap.n !== 1 || tap.moved || !touches.has(id)) return;
         if (X().longPress(C.toPage(t.x, t.y))) {
           touches.delete(id); g = null; tap = null; samples = [];
-          claimId = id; claimType = 'touch';
+          claimId = id; claimType = 'touch'; claimedAt(t.x, t.y);
         }
       }, LONG_MS);
     } else if (tap) {
@@ -351,7 +387,7 @@
     }
     if (e.pointerType === 'touch') twoTap.moved(e.pointerId, e.clientX, e.clientY);
     if (refused.has(e.pointerId)) { late(e); return; }
-    if (e.pointerId === claimId) { e.preventDefault(); X().move(pagePoint(e)); return; }
+    if (e.pointerId === claimId) { e.preventDefault(); claimAt.x = e.clientX; claimAt.y = e.clientY; C.schedule(); return; }
     const t = touches.get(e.pointerId);
     if (t) {
       t.x = e.clientX; t.y = e.clientY;
@@ -525,8 +561,7 @@
       }
     }
     if (e.pointerId === claimId) {
-      claimId = null;
-      if (cancelled || (ofTap && twoTap.pending())) X().cancel(); else X().up();
+      if (cancelled || (ofTap && twoTap.pending())) { claimId = null; X().cancel(); } else endClaim();
       return;
     }
     if (e.pointerId === drawId) {

@@ -418,6 +418,17 @@ test('edits: concurrent moves of the same stroke settle the same on every device
   assert.deepEqual(A.strokes.get('x:1').p, [0, 40, 0.5]);
 });
 
+test('lasso: a jittery line is steadied, its ends stay where the pointer was', () => {
+  const pts = [], at = [];
+  for (let i = 0; i < 60; i++) { pts.push(i * 5, i * 8 + (i % 2 ? 3 : -3)); at.push(i * 16); }
+  const out = M.steady(pts, at);
+  assert.equal(out.length, pts.length);
+  assert.deepEqual(out.slice(0, 2), pts.slice(0, 2));
+  assert.deepEqual(out.slice(-2), pts.slice(-2));
+  for (let i = 8; i < 52; i++) assert.ok(Math.abs(out[i * 2 + 1] - i * 8) < 0.6, 'jitter gone at ' + i);
+  assert.deepEqual(M.steady([1, 2], [0]), [1, 2]);
+});
+
 test('lasso: picks strokes with at least half their points inside', () => {
   const sq = [0, 0, 100, 0, 100, 100, 0, 100];
   assert.ok(M.inPolygon(50, 50, sq));

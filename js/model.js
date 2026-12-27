@@ -789,6 +789,27 @@
     }
     return inside;
   }
+  // A lasso's line without the hand's jitter, which shows most while another
+  // finger scrolls: each point becomes the mean of those up to STEADY_MS to
+  // either side, near ones counting most. The reach narrows towards the ends,
+  // so the line still starts and ends exactly where the pointer did.
+  // pts: [x, y, ...]; at: each point's time (ms).
+  const STEADY_MS = 100;
+  function steady(pts, at) {
+    const n = at.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const r = Math.min(STEADY_MS, at[i] - at[0], at[n - 1] - at[i]);
+      let x = pts[i * 2], y = pts[i * 2 + 1], sum = 1;
+      const add = j => {
+        const w = 1 - ((at[j] - at[i]) / r) ** 2;
+        x += pts[j * 2] * w; y += pts[j * 2 + 1] * w; sum += w;
+      };
+      for (let j = i - 1; j >= 0 && at[i] - at[j] < r; j--) add(j);
+      for (let j = i + 1; j < n && at[j] - at[i] < r; j++) add(j);
+      out.push(x / sum, y / sum);
+    }
+    return out;
+  }
   // Strokes a lasso takes: at least half of their points inside the loop.
   function lassoPick(strokes, poly) {
     if (poly.length < 6) return [];
@@ -1228,7 +1249,7 @@
     exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, spread, trace, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled, rubSpeed: (p, unit, times) => { const z = zigzag(p, unit, LOOSE); return z ? rubSpeed(z, times) / unit : 0; },
-    sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, segDist, lassoPick, clusters, morph,
+    sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, segDist, steady, lassoPick, clusters, morph,
     toHex8, contrast, flip, displayColor, parseCssColor,
     migratePaper,
   };

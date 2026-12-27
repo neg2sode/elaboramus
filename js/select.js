@@ -125,7 +125,7 @@
     }
     if (armed === 'lasso') {
       armed = null;
-      drag = { kind: 'lasso', pts: [q.x, q.y] };
+      drag = lasso(q);
       show();
       return 'take';
     }
@@ -140,11 +140,14 @@
     return null;
   }
 
+  // `raw` is where the pointer went, `pts` the smoothed line that shows and selects.
+  const lasso = q => ({ kind: 'lasso', raw: [q.x, q.y], at: [performance.now()], pts: [q.x, q.y] });
+
   // A long-press in Apple Pencil only mode starts a lasso at once.
   function longPress(q) {
     if (sel || drag) return false;
     end();
-    drag = { kind: 'lasso', pts: [q.x, q.y] };
+    drag = lasso(q);
     show();
     return true;
   }
@@ -152,9 +155,11 @@
   function move(q) {
     if (!drag) return;
     if (drag.kind === 'lasso') {
-      const p = drag.pts, n = p.length;
+      const p = drag.raw, n = p.length;
       if (Math.hypot(q.x - p[n - 2], q.y - p[n - 1]) * C.scale() < 3) return;
       p.push(q.x, q.y);
+      drag.at.push(performance.now());
+      drag.pts = M.steady(p, drag.at);
     } else if (drag.kind === 'move') {
       drag.dx = q.x - drag.x0; drag.dy = q.y - drag.y0;
     } else if (drag.kind === 'space') {

@@ -109,6 +109,7 @@ Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and
 - [ ] After a new deploy, the second visit shows the new version
 - [ ] Desktop: every toolbar button, panel and menu works with Tab, arrow keys, Enter and Escape
 - [ ] Apple Pencil lines are as smooth as finger lines, and the tip keeps up without overshooting turns
+- [ ] While selecting, moving a selection or adding space, another finger scrolls, and a resting palm doesn't
 - [ ] Pinching and scrolling stay under the fingers, with a palm resting and right after writing
 - [ ] The bin on an iPad: rest a finger or the Pencil on a page, drag it in, put it back; scrolling Home never picks a page up
 - [ ] The page's QR code comes into focus and a second device joins with one scan, on a network that reaches ntfy.sh
@@ -124,12 +125,14 @@ GitHub Pages serves the site over HTTPS, which the camera, Web Crypto, wake lock
 3. It copies `index.html`, `css/`, `js/`, `vendor/`, `icons/`, `manifest.webmanifest` and a `.nojekyll` file into `_site`, adding a `?v=<commit sha>` version to every script and stylesheet link so iPads don't keep stale copies, and copies `sw.js` with its `VERSION` set to the commit sha (a new sha means a new offline copy, and the old one is dropped).
 4. It publishes with `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3` and `actions/deploy-pages@v4`.
 
-Locally, `python3 tools/serve.py` in the repo (not `python3 -m http.server`: browsers then mix old and new scripts, and an iPad lost strokes that way), then `http://localhost:8000`. No build step; reload after a change. Pages are kept per address, so the ones on the Pages site don't show there (Export and Import carry them over). Pairing between devices needs HTTPS, so test it on the Pages site or through an HTTPS tunnel.
+Locally, `python3 tools/serve.py` in the repo (not `python3 -m http.server`: browsers then mix old and new scripts, and an iPad lost strokes that way), then `http://localhost:8000`. No build step; reload after a change. Pages are kept per address, so the ones on the Pages site don't show there (Export and Import carry them over). Pairing between devices needs HTTPS, so test it on the Pages site or the https address below.
+
+**Testing the Pencil needs https:** `https://<computer name>.local:8443`, served by the same `tools/serve.py`. Over plain http Safari withholds `getCoalescedEvents`, the strokes get about one sample a frame, and quick circles turn into polygons (Dec 28, 2026). `sh tools/cert.sh` makes the certificate, once, in `private/https/`; send `ca.crt` to the iPad by AirDrop, install it (Settings → General → VPN & Device Management), then switch it on (Settings → General → About → Certificate Trust Settings). It lasts 820 days.
 
 **Before each local test, whoever made the change (Claude included) sets up the server:**
 
 1. See whether it is already running: `lsof -nP -iTCP:8000 -sTCP:LISTEN`. If not, start `python3 tools/serve.py` and leave it running. With no server, an iPad goes on showing the page it already has open, which looks like the change didn't work.
-2. Check that it gives out the current code at the address the iPad uses: `curl -s http://<address>:8000/js/model.js | cmp - js/model.js` prints nothing. The address is this computer's on the Wi-Fi (`ipconfig getifaddr en0`) or `<computer name>.local`.
+2. Check that it gives out the current code at the address the iPad uses: `curl -s --cacert private/https/ca.crt https://<computer name>.local:8443/js/model.js | cmp - js/model.js` prints nothing. (`scutil --get LocalHostName` gives the name.) Over https the iPad keeps an offline copy, so with the server off it opens an older version without saying so.
 3. Give the tester the full address, and ask for a reload on the iPad: an open page keeps its old code until then. The GitHub Pages site and its Home Screen app have only what was pushed.
 
 ## Decisions and questions
