@@ -7,30 +7,16 @@
   const M = Elab.model, S = Elab.store, C = Elab.canvas, P = Elab.page, I = Elab.input, F = Elab.files, X = Elab.select, B = Elab.bin;
   const $ = id => document.getElementById(id);
 
-  // Width presets in page units, and their dots in the panel (CSS px).
-  const PRESETS = [
-    { name: 'Fine', w: 1.2, dot: 4 },
-    { name: 'Medium', w: 2.2, dot: 8 },
-    { name: 'Bold', w: 4.5, dot: 13 },
-    { name: 'Broad', w: 9, dot: 20 },
-  ];
-  const W_MIN = 0.8, W_MAX = 14, PENS = 3;
-  // Always three pens (owner's decision): a pen is a colour, a width and pressure on or off.
-  const defaultPens = () => [
-    { c: '#1d1d1fff', w: 2.2, pr: true },            // Pen 1: ink, medium, pressure on
-    { c: '#c26a128c', w: 9, pr: false },             // Pen 2: orange at 55%, broad, pressure off
-    { c: '#2554c7ff', w: 1.2, pr: true },            // Pen 3: blue, fine, pressure on
-  ];
-  const defaultSlots = () => ['#1d1d1fff', '#2554c7ff', '#2f8f4eff', '#b8891aff', '#c93a2eff', '#c26a128c'];
-
   let peerCount = 0, peerList = [], myName = '';
-  let tool = 'pen', pens = defaultPens(), penIx = 0, slots = defaultSlots();
+  let tool = 'pen', pens = M.loadPens(), penIx = 0;
   let inputMode = 'finger', pencilPrompted = false, undoHinted = false, client = '';
-  let fineOpen = false;
-  // The eraser: whole strokes, or only the ink under it (three sizes, CSS px radius).
-  const ERASE_SIZES = [{ name: 'Small', r: 6 }, { name: 'Medium', r: 14 }, { name: 'Large', r: 28 }];
-  let eraseMode = 'stroke', eraseSize = 1;
-  const pen = () => pens[penIx] || pens[0];
+  let sizing = false;                  // the chosen size is open, its slider over all three
+  // The eraser: whole strokes, or only the ink under it (three sizes, CSS px radius, each can be changed).
+  const ERASE_MIN = 4, ERASE_MAX = 40, ERASE_SIZES = [6, 14, 28];
+  let eraseMode = 'stroke', eraseSizes = [...ERASE_SIZES], eraseSize = 1, eraseSizing = false;
+  const cur = () => pens[penIx] || pens[0];
+  const look = p => ({ c: p.cs[p.ci], w: p.ws[p.wi], pr: p.pr });    // what a pen draws with now
+  const pen = () => look(cur());
   const atHome = () => document.body.classList.contains('at-home');
 
   // ---------- toolbar ----------
@@ -115,8 +101,10 @@
   const eraserOpen = () => !$('eraser-panel').hidden;
   function openEraser() {
     closeMenu(); closePanel();
+    eraseSizing = false;
     renderEraser();
     $('eraser-panel').hidden = false;
+    scrollToBar($('eraser-panel'));
     $('eraser').setAttribute('aria-expanded', 'true');
   }
   function closeEraser() {
@@ -124,40 +112,39 @@
     $('eraser').setAttribute('aria-expanded', 'false');
   }
   function renderEraser() {
-    for (const b of document.querySelectorAll('#erase-mode button')) b.setAttribute('aria-checked', String(b.dataset.m === eraseMode));
-    const sizes = $('erase-sizes');
-    sizes.hidden = eraseMode !== 'area';
-    sizes.replaceChildren(...ERASE_SIZES.map((z, i) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.setAttribute('role', 'radio');
-      b.setAttribute('aria-checked', String(i === eraseSize));
-      b.setAttribute('aria-label', z.name);
-      const d = Math.min(40, z.r * 1.4 + 4);
-      b.innerHTML = `<span style="width:${d}px;height:${d}px"></span>`;
-      b.addEventListener('click', () => { eraseSize = i; saveEraser(); renderEraser(); });
-      return b;
-    }));
+    const area = eraseMode === 'area';
+    $('erase-stroke').setAttribute('aria-checked', String(!area));
+    sizeRow($('erase-sizes'), {
+      sizes: eraseSizes, at: area ? eraseSize : -1, open: eraseSizing, min: ERASE_MIN, max: ERASE_MAX, step: 1,
+      draw: r => `<span class="ring" style="width:${r + 4}px;height:${r + 4}px"></span>`,
+      choose: i => { eraseMode = 'area'; eraseSize = i; saveEraser(); },
+      toggle: on => { eraseSizing = on; },
+      change: saveEraser,
+      render: renderEraser,
+    });
   }
-  function saveEraser() { saveKv('eraser', { mode: eraseMode, size: eraseSize }); }
+  function saveEraser() { saveKv('eraser', { mode: eraseMode, size: eraseSize, sizes: eraseSizes }); }
   function selectPen(ix) {
     if (!pens[ix]) return;
-    penIx = ix; tool = 'pen';
+    penIx = ix; tool = 'pen'; sizing = false;
     savePens(); refresh(); renderPanel();
   }
 
   function refresh() {
     const p = pen();
     const pb = $('pen'), eb = $('eraser');
+    pb.classList.toggle('lasso', !!held);
+    pb.setAttribute('aria-label', held ? 'Selection. Tap for its colour and size' : 'Pen. Tap again for pen settings');
+    pb.title = held ? 'Selection' : 'Pen (P)';
     pb.classList.toggle('on', tool === 'pen'); pb.setAttribute('aria-pressed', tool === 'pen');
     eb.classList.toggle('on', tool === 'eraser'); eb.setAttribute('aria-pressed', tool === 'eraser');
     $('pen-bar').style.background = C.show(p.c);
     const rec = P.current();
     if (rec) {
       const name = M.pageName(rec);
-      $('menu-name').textContent = name || 'Name this page';
+      $('menu-name').textContent = name || 'Name this board';
       $('m-name').classList.toggle('unnamed', !name);
-      $('m-name').setAttribute('aria-label', name ? name + '. Change the name' : 'Name this page');
+      $('m-name').setAttribute('aria-label', name ? name + '. Change the name' : 'Name this board');
       $('menu-sub').textContent = 'Drawing together · ' + (peerCount + 1) + ' of 4';
       document.title = name ? name + ' · Elaboramus' : 'Elaboramus ' + boardName();
       $('c').setAttribute('aria-label', name ? 'Drawing, ' + name : 'Drawing');
@@ -201,7 +188,7 @@
     refresh();
   }
   async function leaveSession() {
-    if (!confirm('Stop sharing on this device? You keep the page, and the others can go on drawing.')) return;
+    if (!confirm('Stop sharing on this device? You keep the board, and the others can go on drawing.')) return;
     closeMenu();
     Elab.pair.forget();
     await P.leave();
@@ -215,19 +202,26 @@
   const panelOpen = () => !$('panel-wrap').hidden;
   function openPanel() {
     closeMenu(); closeEraser();
-    fineOpen = false;
+    sizing = false;
+    holdSelection();
     renderPanel();
     $('panel-wrap').hidden = false;
+    scrollToBar($('panel'), held);
     $('pen').setAttribute('aria-expanded', 'true');
+  }
+  // On a narrow screen a panel scrolls sideways: start at the toolbar's end, or
+  // at the other one for a selection, whose colours and sizes are there.
+  function scrollToBar(box, far) {
+    const row = box.querySelector('.panel-main');
+    row.scrollLeft = (corner[1] === 'r') !== !!far ? row.scrollWidth : 0;
   }
   function closePanel() {
     $('panel-wrap').hidden = true;
     $('pen').setAttribute('aria-expanded', 'false');
   }
 
-  const near = (a, b) => Math.abs(a - b) < 0.01;
-  const selSlot = () => slots.indexOf(pen().c);
-  const pencilIcon = '<svg width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/></svg>';
+  // A size is shown as a short line about as thick as it draws.
+  const line = w => `<span class="line" style="height:${Math.max(1.5, w * 1.4).toFixed(1)}px"></span>`;
 
   // A pen with pressure has a pointed nib; without, a flat marker tip.
   function penSvg(p) {
@@ -235,7 +229,7 @@
     const tip = p.pr
       ? `<path d="M20 2l3 10h-6z" fill="${ink}"/><path d="M17 12h6l7 26H10z" fill="var(--pen-body)"/>`
       : `<rect x="18.5" y="2" width="3" height="12" fill="${ink}"/><path d="M15 14h10v10h4v14H11V24h4z" fill="var(--pen-body)"/>`;
-    return `<svg width="40" height="118" viewBox="0 0 40 118" aria-hidden="true">${tip}` +
+    return `<svg width="36" height="106" viewBox="0 0 40 118" aria-hidden="true">${tip}` +
       `<rect x="10" y="38" width="20" height="82" rx="2" fill="var(--pen-body)"/><rect x="10" y="60" width="20" height="6" fill="${ink}"/></svg>`;
   }
 
@@ -245,47 +239,89 @@
     if (inp.value.toLowerCase() !== hex8) inp.value = hex8.slice(0, 7);
   }
 
-  function renderPanel() {
-    const p = pen();
-    // Width presets: tap to choose, tap the chosen one again to fine-tune.
-    const widths = $('widths');
-    widths.replaceChildren(...PRESETS.map(pr => {
-      const b = document.createElement('button');
+  // Three sizes in a row, the pens' and the eraser's: tap to choose, tap the
+  // chosen one again and it takes up the whole row, with a slider to change it.
+  // A tap on its picture gives the row back.
+  function sizeRow(box, o) {
+    box.classList.toggle('sizing', o.open);
+    box.setAttribute('role', o.open ? 'group' : 'radiogroup');
+    const button = i => {
+      const b = document.createElement('button'), on = i === o.at;
       b.type = 'button';
-      b.setAttribute('role', 'radio');
-      const on = near(p.w, pr.w);
-      b.setAttribute('aria-checked', on);
-      b.setAttribute('aria-label', on ? pr.name + ', selected. Tap again to fine-tune' : pr.name);
-      b.innerHTML = `<span style="width:${pr.dot}px;height:${pr.dot}px"></span>`;
-      b.addEventListener('click', () => {
-        if (near(pen().w, pr.w)) fineOpen = !fineOpen;
-        else { pen().w = pr.w; fineOpen = false; savePens(); }
-        tool = 'pen'; refresh(); renderPanel();
+      b.innerHTML = o.draw(o.sizes[i]);
+      if (!o.open) { b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', on); }
+      b.setAttribute('aria-label', o.open ? 'Done, back to the three sizes' : 'Size ' + (i + 1) + (on ? ', selected. Tap again to change this size' : ''));
+      b.addEventListener('click', e => {
+        if (on) o.toggle(!o.open); else o.choose(i);
+        o.render();
+        if (fromKeyboard(e)) box.querySelector('input, [aria-checked=true]').focus();
       });
       return b;
-    }));
-    $('fine').hidden = !fineOpen;
-    $('fine-range').value = p.w;
-    $('fine-val').textContent = p.w.toFixed(1);
-    $('pressure').checked = !!p.pr;
+    };
+    if (!o.open) { box.replaceChildren(...o.sizes.map((s, i) => button(i))); return; }
+    const b = button(o.at), inp = document.createElement('input');
+    const fill = () => inp.style.setProperty('--f', (inp.value - o.min) / (o.max - o.min));
+    inp.type = 'range'; inp.min = o.min; inp.max = o.max; inp.step = o.step;
+    inp.value = o.sizes[o.at];
+    inp.setAttribute('aria-label', 'Size');
+    inp.addEventListener('input', () => { o.sizes[o.at] = Number(inp.value); b.innerHTML = o.draw(o.sizes[o.at]); fill(); });
+    inp.addEventListener('change', o.change);
+    fill();
+    box.replaceChildren(b, inp);
+  }
 
-    // Colour slots: only the selected one is a colour input, since iOS Safari
+  // While something is selected the pen menu is the lasso's: its colours and
+  // sizes go to the selection, and pens and pressure are off. It works on a copy
+  // of the pen, so changing a colour or a size here leaves the pen as it was.
+  let held = null;
+  function holdSelection() {
+    const l = X.look();
+    if (!l) { held = null; return; }
+    const p = cur();
+    held = { cs: [...p.cs], ws: [...p.ws], pr: p.pr };
+    held.ci = held.cs.indexOf(l.c && M.toHex8(l.c)); held.wi = held.ws.indexOf(l.w);
+  }
+  // A selection has come or gone.
+  function lassoChanged() {
+    if (X.has() === !!held) return;
+    holdSelection();
+    sizing = false;
+    refresh();
+    if (panelOpen()) renderPanel();
+  }
+
+  function renderPanel() {
+    const p = held || cur();
+    $('pressure').checked = p.pr;
+    $('pressure').disabled = $('pens').inert = !!held;
+    $('panel').classList.toggle('lasso', !!held);
+    $('panel').setAttribute('aria-label', held ? 'Selection' : 'Pen');
+    const keepSize = () => { if (p === held) X.resize(p.ws[p.wi]); else savePens(); };
+
+    sizeRow($('sizes'), {
+      sizes: p.ws, at: p.wi, open: sizing, min: 0.8, max: 14, step: 0.1, draw: line,
+      choose: i => { p.wi = i; keepSize(); },
+      toggle: on => { sizing = on; },
+      change: keepSize,
+      render: () => { if (!held) tool = 'pen'; refresh(); renderPanel(); },
+    });
+
+    // Colours: only the selected one is a colour input, since iOS Safari
     // won't open the picker from script.
-    const sel = selSlot();
-    $('slots').replaceChildren(...slots.map((c, i) => {
+    $('slots').replaceChildren(...p.cs.map((c, i) => {
       const shown = C.show(c);
-      if (i === sel) {
+      if (i === p.ci) {
         const l = document.createElement('label');
         l.className = 'slot sel';
-        l.setAttribute('aria-label', 'Colour ' + (i + 1) + ', selected. Tap again to change this colour');
-        l.innerHTML = `<span class="sw" style="background:${shown}"></span><span class="badge">${pencilIcon}</span>`;
+        l.innerHTML = `<span class="sw" style="background:${shown}"></span>`;
         const inp = document.createElement('input');
         inp.type = 'color';
+        inp.setAttribute('aria-label', 'Colour ' + (i + 1) + ', selected. Tap again to change this colour');
         inp.setAttribute('alpha', '');
         inp.setAttribute('colorspace', 'display-p3');
-        setColorInput(inp, c);
-        inp.addEventListener('input', () => pickColor(i, inp, false));
-        inp.addEventListener('change', () => pickColor(i, inp, true));
+        setColorInput(inp, shown);       // as it looks here, not its twin for the other look
+        inp.addEventListener('input', () => pickColor(p, i, inp, false));
+        inp.addEventListener('change', () => pickColor(p, i, inp, true));
         l.prepend(inp);
         return l;
       }
@@ -296,7 +332,11 @@
       b.setAttribute('aria-checked', 'false');
       b.setAttribute('aria-label', 'Colour ' + (i + 1));
       b.innerHTML = `<span class="sw" style="background:${shown}"></span>`;
-      b.addEventListener('click', () => { pen().c = slots[i]; tool = 'pen'; savePens(); refresh(); renderPanel(); });
+      b.addEventListener('click', () => {
+        p.ci = i; sizing = false;
+        if (p === held) X.recolor(p.cs[i]); else { tool = 'pen'; savePens(); }
+        refresh(); renderPanel();
+      });
       return b;
     }));
 
@@ -308,36 +348,47 @@
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', i === penIx);
       b.setAttribute('aria-label', 'Pen ' + (i + 1) + ', pressure ' + (pp.pr ? 'on' : 'off'));
-      b.innerHTML = penSvg(pp);
+      b.innerHTML = penSvg(look(pp));
       b.addEventListener('click', () => selectPen(i));
       return b;
     }));
 
-    // Draw with
-    for (const b of document.querySelectorAll('#drawwith button')) b.setAttribute('aria-checked', b.dataset.m === inputMode);
-    $('foot-hint').textContent = inputMode === 'finger' ? 'Two fingers scroll' : 'One finger scrolls';
   }
 
-  // The picked colour replaces the slot and becomes the active pen's colour.
-  // While the picker is open, update in place (re-rendering would close it).
-  function pickColor(i, inp, done) {
-    const prevAlpha = parseInt(slots[i].slice(7, 9), 16) / 255;
-    const c = M.parseCssColor(inp.value, prevAlpha);
+  // The picked colour takes its place among the pen's six. While the picker
+  // is open, update in place (re-rendering would close it).
+  function pickColor(p, i, inp, done) {
+    const c = M.parseCssColor(inp.value, parseInt(p.cs[i].slice(7, 9), 16) / 255);
     if (!c) return;
-    slots[i] = c;
-    pen().c = c;
+    // Closing the picker unchanged keeps the colour, not how it looks here.
+    if (c !== M.toHex8(C.show(p.cs[i]))) p.cs[i] = c;
     const sw = inp.parentElement.querySelector('.sw');
-    if (sw) sw.style.background = C.show(c);
+    if (sw) sw.style.background = C.show(p.cs[i]);
     refresh();
-    const ps = $('pens').querySelectorAll('.pen');
-    if (ps[penIx]) ps[penIx].innerHTML = penSvg(pen());
-    if (done) { S.kvSet('slots', slots); savePens(); }
+    const b = $('pens').children[pens.indexOf(p)];
+    if (b) b.innerHTML = penSvg(look(p));
+    if (!done) return;
+    if (pens.includes(p)) savePens(); else if (p === held) X.recolor(p.cs[i]);
   }
 
+  // ---------- finger or Apple Pencil ----------
+  // For every page on this device, so its button is on Home, beside Join.
+  function renderInput() {
+    const b = $('input-mode'), pencil = inputMode === 'pencil', name = pencil ? 'Apple Pencil only' : 'Finger';
+    b.dataset.m = inputMode;
+    $('input-name').textContent = pencil ? 'Pencil' : 'Finger';
+    b.title = 'Draw with: ' + name;
+    b.setAttribute('aria-label', 'Draw with: ' + name + '. Tap to change');
+  }
   function setInputMode(m) {
     inputMode = m === 'pencil' ? 'pencil' : 'finger';
     saveKv('input', inputMode);
-    if (panelOpen()) renderPanel();
+    renderInput();
+  }
+  function switchInput() {
+    setInputMode(inputMode === 'finger' ? 'pencil' : 'finger');
+    toast(inputMode === 'finger' ? 'Fingers draw, two fingers scroll' : 'Only Apple Pencil draws, fingers scroll');
+    if (inputMode === 'finger') scrollSeen();
   }
 
   // ---------- selection menu and finger tap menu ----------
@@ -346,6 +397,7 @@
 
   // The selection menu sits above the loop (below it when there's no room).
   function placeSelMenu() {
+    lassoChanged();
     const r = atHome() ? null : X.screenRect();
     const menu = $('sel-menu'), cols = $('sel-colours');
     if (!r) { menu.hidden = cols.hidden = true; colsOpen = false; return; }
@@ -360,14 +412,19 @@
     el.style.left = clampX((r.left + r.right) / 2, w) + 'px';
     el.style.top = y + 'px';
   }
+  // The pen's colours, those that look the same here only once.
+  function penColours() {
+    const seen = new Set();
+    return cur().cs.filter(c => !seen.has(C.show(c)) && seen.add(C.show(c)));
+  }
   function openColours() {
-    $('sel-colours').replaceChildren(...slots.map((c, i) => {
+    $('sel-colours').replaceChildren(...penColours().map((c, i) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.setAttribute('role', 'menuitem');
       b.setAttribute('aria-label', 'Colour ' + (i + 1));
       b.innerHTML = `<span class="swatch" style="background:${C.show(c)}"></span>`;
-      b.addEventListener('click', () => { X.recolor(slots[i]); colsOpen = false; placeSelMenu(); });
+      b.addEventListener('click', () => { X.recolor(c); colsOpen = false; placeSelMenu(); });
       return b;
     }));
     colsOpen = true;
@@ -472,7 +529,7 @@
     peerList = list;
     if (Elab.pair.peers) Elab.pair.peers(peerCount);
     $('live-dot').hidden = !peerCount;
-    $('menu-btn').setAttribute('aria-label', peerCount ? 'Page menu, ' + (peerCount + 1) + ' people drawing' : 'Page menu');
+    $('menu-btn').setAttribute('aria-label', peerCount ? 'Board menu, ' + (peerCount + 1) + ' people drawing' : 'Board menu');
     refresh();
   }
 
@@ -497,6 +554,17 @@
     holdSeen();
     toast('Hold a finger still to select or paste');
   }
+  // Shown once: a finger's line ends low on the screen, where the next one
+  // needs more page. Not to someone who has scrolled with two fingers already.
+  let scrollHinted = false, lastUp = null;
+  addEventListener('pointerup', e => { lastUp = { finger: e.pointerType === 'touch', y: e.clientY }; }, true);
+  function scrollSeen() { if (!scrollHinted) { scrollHinted = true; S.kvSet('scrollHinted', true); } }
+  function maybeScrollHint() {
+    if (scrollHinted || tool !== 'pen' || inputMode !== 'finger' || !lastUp || !lastUp.finger || lastUp.y < innerHeight * 0.75) return false;
+    scrollSeen();
+    toast('Scroll with two fingers');
+    return true;
+  }
   function maybeUndoHint() {
     if (undoHinted || !touched || performance.now() - drewAt > JUST_DREW_MS) return;
     undoHinted = true;
@@ -513,7 +581,7 @@
     if (installHinted || navigator.standalone !== false) return;
     installHinted = true;
     S.kvSet('installHinted', true);
-    toast('To keep your pages safe and open them offline, add Elaboramus to your Home Screen from the Share menu.', 9000);
+    toast('To keep your boards safe and open them offline, add Elaboramus to your Home Screen from the Share menu.', 9000);
   }
 
   // ---------- keyboard ----------
@@ -602,7 +670,7 @@
     if (gen !== homeGen || B.busy()) return;
     const pages = all.filter(r => !r.binned).sort((a, b) => (b.edited || 0) - (a.edited || 0));
     const binned = all.filter(r => r.binned);
-    $('count').textContent = pages.length === 1 ? '1 page' : pages.length + ' pages';
+    $('count').textContent = pages.length === 1 ? '1 board' : pages.length + ' boards';
     for (const u of urls) URL.revokeObjectURL(u);
     urls = [];
     const grid = $('grid');
@@ -612,7 +680,7 @@
     const nb = document.createElement('button');
     nb.type = 'button';
     nb.className = 'card card-new';
-    nb.innerHTML = '<span class="thumb"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="card-text"><span class="name">New page</span></span>';
+    nb.innerHTML = '<span class="thumb"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="card-text"><span class="name">New board</span></span>';
     nb.addEventListener('click', newPage);
     frag.append(nb);
     for (const rec of pages) {
@@ -637,7 +705,7 @@
       const text = document.createElement('div');
       text.className = 'card-text';
       const named = M.pageName(rec);
-      a.setAttribute('aria-label', (named || 'Page') + (rec.edited ? ', ' + edited(rec.edited).replace(/^E/, 'e') : ''));
+      a.setAttribute('aria-label', (named || 'Board') + (rec.edited ? ', ' + edited(rec.edited).replace(/^E/, 'e') : ''));
       if (named) {
         const name = document.createElement('span');
         name.className = 'name'; name.textContent = named;
@@ -744,7 +812,7 @@
         return;
       }
       history.replaceState(null, '', '#/');
-      if (rec) toast('That page is in the bin.');
+      if (rec) toast('That board is in the bin.');
     }
     document.body.classList.add('at-home');
     document.title = 'Elaboramus ' + boardName();
@@ -1005,7 +1073,8 @@
   function wire() {
     const tap = (el, fn) => el.addEventListener('click', fn);
     tap($('pen'), e => {
-      if (tool === 'pen') {
+      if (tool === 'pen' || held) {
+        if (tool !== 'pen') setTool('pen');
         if (panelOpen()) closePanel();
         else { openPanel(); if (fromKeyboard(e)) focusFirst($('panel')); }
       } else setTool('pen');
@@ -1016,18 +1085,10 @@
         else { openEraser(); if (fromKeyboard(e)) focusFirst($('eraser-panel')); }
       } else setTool('eraser');
     });
-    for (const b of document.querySelectorAll('#erase-mode button')) tap(b, () => { eraseMode = b.dataset.m; saveEraser(); renderEraser(); });
-    $('fine-range').addEventListener('input', e => {
-      const w = Math.min(W_MAX, Math.max(W_MIN, Number(e.target.value)));
-      pen().w = Math.round(w * 10) / 10;
-      $('fine-val').textContent = pen().w.toFixed(1);
-      for (const b of $('widths').children) b.setAttribute('aria-checked', 'false');
-      refresh();
-    });
-    $('fine-range').addEventListener('change', () => { savePens(); renderPanel(); });
-    $('pressure').addEventListener('change', e => { pen().pr = e.target.checked; savePens(); renderPanel(); });
-    for (const b of document.querySelectorAll('#drawwith button')) tap(b, () => setInputMode(b.dataset.m));
-    tap($('prompt-yes'), () => { $('prompt').hidden = true; setInputMode('pencil'); toast('Apple Pencil draws; fingers scroll. Change it in the pen settings.'); });
+    tap($('erase-stroke'), () => { eraseMode = 'stroke'; eraseSizing = false; saveEraser(); renderEraser(); });
+    $('pressure').addEventListener('change', e => { cur().pr = e.target.checked; savePens(); renderPanel(); });
+    tap($('input-mode'), switchInput);
+    tap($('prompt-yes'), () => { $('prompt').hidden = true; setInputMode('pencil'); toast('Only Apple Pencil draws, fingers scroll. Change it on Home, beside Join.'); });
     tap($('prompt-no'), () => { $('prompt').hidden = true; });
 
     wireBar();
@@ -1141,13 +1202,13 @@
         P.reloadRecord(msg.id).then(r => {
           const cur = P.current();
           if (!r || !r.binned || !cur || cur.id !== r.id) return;
-          return P.close().then(() => { location.hash = '#/'; toast('This page was moved to the bin in another tab.'); });
+          return P.close().then(() => { location.hash = '#/'; toast('This board was moved to the bin in another tab.'); });
         });
         scheduleHome();
       }
       else if (msg.type === 'deleted') {
         const cur = P.current();
-        if (cur && cur.id === msg.id) { P.close().then(() => { location.hash = '#/'; toast('This page was deleted in another tab.'); }); }
+        if (cur && cur.id === msg.id) { P.close().then(() => { location.hash = '#/'; toast('This board was deleted in another tab.'); }); }
         scheduleHome();
       }
     });
@@ -1155,22 +1216,18 @@
     addEventListener('hashchange', route);
   }
 
-  // Pens, colour slots and Draw with are per device, shared by its tabs.
+  // Pens and Draw with are per device, shared by its tabs.
   async function loadSettings() {
-    const ps = await S.kvGet('pens');
-    if (Array.isArray(ps) && ps.length) {
-      const d = defaultPens();
-      pens = d.map((def, i) => (ps[i] ? { c: M.toHex8(ps[i].c), w: Number(ps[i].w) || def.w, pr: ps[i].pr !== false } : def));
-    }
+    pens = M.loadPens(await S.kvGet('pens'));
     const ix = await S.kvGet('pen');
     penIx = Number.isInteger(ix) && pens[ix] ? ix : 0;
-    const sl = await S.kvGet('slots');
-    if (Array.isArray(sl) && sl.length === 6) slots = sl.map(M.toHex8);
     inputMode = (await S.kvGet('input')) === 'pencil' ? 'pencil' : 'finger';
+    renderInput();
     pencilPrompted = !!(await S.kvGet('pencilPrompted'));
     if (!$('bar').classList.contains('dragging')) setCorner(await S.kvGet('corner'));
     undoHinted = !!(await S.kvGet('undoHinted'));
     holdHinted = !!(await S.kvGet('holdHinted'));
+    scrollHinted = !!(await S.kvGet('scrollHinted'));
     installHinted = !!(await S.kvGet('installHinted'));
     X.loadClip(await S.kvGet('clip'));
     Elab.pair.relayDown(!!(await S.kvGet('relayDown')));
@@ -1180,7 +1237,8 @@
     const er = await S.kvGet('eraser');
     if (er && typeof er === 'object') {
       eraseMode = er.mode === 'area' ? 'area' : 'stroke';
-      eraseSize = Number.isInteger(er.size) && ERASE_SIZES[er.size] ? er.size : 1;
+      eraseSize = Number.isInteger(er.size) && er.size >= 0 && er.size < 3 ? er.size : 1;
+      eraseSizes = ERASE_SIZES.map((r, i) => { const v = Array.isArray(er.sizes) ? er.sizes[i] : r; return Number.isFinite(v) ? Math.min(ERASE_MAX, Math.max(ERASE_MIN, v)) : r; });
     }
     if (eraserOpen()) renderEraser();
     refresh();
@@ -1200,7 +1258,7 @@
     await loadSettings();
     setupSysUndo();
     P.onAction(() => { if (tool === 'pen') drewAt = performance.now(); });
-    P.onAction(maybeHoldHint);
+    P.onAction(() => { if (!maybeScrollHint()) maybeHoldHint(); });
     const first = route();
     offline();
     await first;
@@ -1215,10 +1273,11 @@
 
   window.Elab.ui = {
     tool: () => tool, pen, setTool,
-    eraser: () => ({ mode: eraseMode, r: ERASE_SIZES[eraseSize].r }), selectPen, refresh, toast,
+    eraser: () => ({ mode: eraseMode, r: eraseSizes[eraseSize] }), selectPen, refresh, toast,
     inputMode: () => inputMode, pencilSeen, fingerTap, holdMenu, undo, redo,
     selectionChanged: placeSelMenu,
     peersChanged, goToPage, closeMenu,
+    scrollHintSeen: scrollSeen,
     undoHintSeen() { if (!undoHinted) { undoHinted = true; S.kvSet('undoHinted', true); } },
   };
   boot().catch(e => console.error('Elaboramus: start-up failed', e)).then(booted);

@@ -100,7 +100,7 @@
   }
   let fullT = 0;
   function pageFull() {
-    if (Date.now() - fullT > 3000) ui().toast('This page is full (4 of 4)');
+    if (Date.now() - fullT > 3000) ui().toast('This board is full (4 of 4)');
     fullT = Date.now();
     if (Elab.pair.full) Elab.pair.full();
   }

@@ -1170,12 +1170,52 @@
   // The colour a stroke is shown in on a page of colour `page`: flipped when it
   // is hard to see (contrast below 3:1) and clearly on the page's side of the
   // lightness scale (OKLCH L below 0.45 on a dark page, above 0.7 on a light
-  // one). Mid colours, which flipping would barely change, stay as drawn.
+  // one). Mid colours, which flipping would barely change, stay as drawn. The
+  // pens' own colours, chosen for a dark page, have chosen twins on a light one:
+  // flipped, the green and the yellow would be nearly black.
+  const ON_LIGHT = { '#ffffff': '#1d1d1f', '#6fd3b6': '#1c8a6d', '#edb447': '#a87410' };
   function displayColor(c, page) {
     const h = toHex8(c);
     if (contrast(h, page) >= 3) return h;
     const L = oklabL(h), darkPage = oklabL(page) < 0.5;
+    const twin = !darkPage && ON_LIGHT[h.slice(0, 7)];
+    if (twin) return twin + h.slice(7);
     return (darkPage ? L < 0.45 : L > 0.7) ? flip(h) : h;
+  }
+
+  // ---------- pens ----------
+  // Always three. Each has six colours (cs) and three widths (ws, page units)
+  // of its own, the chosen one of each (ci, wi), and pressure on or off (pr).
+  const PEN_COLOURS = ['#ffffffff', '#6fd3b6ff', '#edb447ff', '#ffffffff', '#ffffffff', '#ffffffff'], PEN_WIDTHS = [1.2, 2.2, 9], W_MIN = 0.8, W_MAX = 14;
+  const PEN_STARTS = [{ ci: 0, wi: 1, pr: true }, { ci: 2, wi: 2, pr: false }, { ci: 1, wi: 0, pr: true }];
+  // Before Dec 28, 2026 a pen was one colour (c) and one width (w), the colours
+  // shared. The old starting colours become the new ones; one picked by hand is kept.
+  const OLD_COLOURS = { '#1d1d1fff': 0, '#2554c7ff': 1, '#c26a128c': 2 };
+  function loadPens(saved) {
+    const width = w => (isNum(w) && w > 0 ? Math.min(W_MAX, Math.max(W_MIN, w)) : null);
+    const slot = (i, of, def) => (Number.isInteger(i) && i >= 0 && i < of.length ? i : def);
+    return PEN_STARTS.map((start, n) => {
+      const p = { cs: [...PEN_COLOURS], ws: [...PEN_WIDTHS], ...start }, s = Array.isArray(saved) ? saved[n] : null;
+      if (!s || typeof s !== 'object') return p;
+      p.pr = s.pr !== false;
+      if (Array.isArray(s.cs) && Array.isArray(s.ws)) {
+        p.cs = p.cs.map((c, i) => (typeof s.cs[i] === 'string' ? toHex8(s.cs[i]) : c));
+        p.ws = p.ws.map((w, i) => width(s.ws[i]) || w);
+        p.ci = slot(s.ci, p.cs, p.ci); p.wi = slot(s.wi, p.ws, p.wi);
+        return p;
+      }
+      if (typeof s.c === 'string') {
+        const c = toHex8(s.c);
+        if (c in OLD_COLOURS) p.ci = OLD_COLOURS[c]; else p.cs[p.ci] = c;
+      }
+      const w = width(s.w);
+      if (w) {
+        const far = p.ws.map(x => Math.abs(x - w));
+        p.wi = far.indexOf(Math.min(...far));
+        p.ws[p.wi] = w;
+      }
+      return p;
+    });
   }
 
   // ---------- migration from Paper ----------
@@ -1225,11 +1265,11 @@
   // Parse and check an export. Throws an Error with a short message when it isn't one.
   function parseExport(text) {
     let d;
-    try { d = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { throw new Error('This file isn’t an Elaboramus page.'); }
-    if (!d || d.format !== FORMAT || !d.page) throw new Error('This file isn’t an Elaboramus page.');
-    if (d.v !== 1) throw new Error('This page was saved by a newer version of Elaboramus.');
+    try { d = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { throw new Error('This file isn’t an Elaboramus board.'); }
+    if (!d || d.format !== FORMAT || !d.page) throw new Error('This file isn’t an Elaboramus board.');
+    if (d.v !== 1) throw new Error('This board was saved by a newer version of Elaboramus.');
     const p = d.page;
-    if (typeof p.id !== 'string' || !/^[0-9a-z]{10}$/.test(p.id)) throw new Error('This file isn’t an Elaboramus page.');
+    if (typeof p.id !== 'string' || !/^[0-9a-z]{10}$/.test(p.id)) throw new Error('This file isn’t an Elaboramus board.');
     const strokes = (Array.isArray(d.strokes) ? d.strokes : []).filter(validStroke).map(clean);
     const gone = (Array.isArray(d.gone) ? d.gone : []).filter(g =>
       Array.isArray(g) && typeof g[0] === 'string' && Number.isInteger(g[1]) && g[1] > 0);
@@ -1250,7 +1290,7 @@
     newClientId, newPageId, strokeId, nextSeq,
     clock, order, clean, roundPoints, widthAt, spread, trace, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled, rubSpeed: (p, unit, times) => { const z = zigzag(p, unit, LOOSE); return z ? rubSpeed(z, times) / unit : 0; },
     sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, segDist, steady, lassoPick, clusters, morph,
-    toHex8, contrast, flip, displayColor, parseCssColor,
+    toHex8, contrast, flip, displayColor, parseCssColor, loadPens,
     migratePaper,
   };
   root.Elab = root.Elab || {};

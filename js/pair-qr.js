@@ -400,7 +400,7 @@
     $('m-together').hidden = !!v && !waits;
     $('m-together').setAttribute('aria-busy', String(waits));
     qr.classList.toggle('loading', !ready);
-    qr.setAttribute('aria-label', ready ? 'QR code to join this page' : 'Getting a code');
+    qr.setAttribute('aria-label', ready ? 'QR code to join this board' : 'Getting a code');
     // Drawn at once, out of focus until it works (app.css).
     if (!v || qr.dataset.shows === v.code) return;
     qr.dataset.shows = v.code;
@@ -540,7 +540,7 @@
     if (g !== gen || !P.current() || P.current().id !== m.p) return;
     pending = { role: 'joining', page: m.p };
     $('pair').hidden = false;
-    steps([['done', 'Found their page'], ['now', 'Connecting…']]);
+    steps([['done', 'Found their board'], ['now', 'Connecting…']]);
     await P.share(m.s);                   // joins the page's channel
     if (g !== gen) return;
     if (P.peers().length) { connected(); return; }
@@ -558,7 +558,7 @@
     if (pending.role === 'joining' && n > 0) connected();
   }
   function full() {
-    if (pending && pending.role === 'joining') showError('This page is full (4 of 4).');
+    if (pending && pending.role === 'joining') showError('This board is full (4 of 4).');
   }
 
   // Step 2, on the device that scanned the offer: open the page, answer.

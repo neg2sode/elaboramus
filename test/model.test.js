@@ -339,10 +339,10 @@ test('export: a JSON export parses back to the same page', () => {
 });
 
 test('export: other files are refused with a short message', () => {
-  assert.throws(() => M.parseExport('not json'), /isn’t an Elaboramus page/);
-  assert.throws(() => M.parseExport('{"format":"paper"}'), /isn’t an Elaboramus page/);
+  assert.throws(() => M.parseExport('not json'), /isn’t an Elaboramus board/);
+  assert.throws(() => M.parseExport('{"format":"paper"}'), /isn’t an Elaboramus board/);
   assert.throws(() => M.parseExport({ format: 'elaboramus', v: 2, page: { id: 'k3j4h5g6f7' } }), /newer version/);
-  assert.throws(() => M.parseExport({ format: 'elaboramus', v: 1, page: { id: '../x' } }), /isn’t an Elaboramus page/);
+  assert.throws(() => M.parseExport({ format: 'elaboramus', v: 1, page: { id: '../x' } }), /isn’t an Elaboramus board/);
   const d = M.parseExport({ format: 'elaboramus', v: 1, page: { id: 'k3j4h5g6f7', name: '  ' },
     strokes: [S('a:1', 1), { id: 'bad', t: 1, c: 'red', w: 1, p: [1, 2, 3] }, S('a:2', 2, { p: [1, 2] })], gone: [['a:9', 5], ['x', 'y']] });
   assert.equal(d.page.name, '');
@@ -378,6 +378,35 @@ test('colour flipping: the default palette shows as designed in both modes', () 
   assert.notEqual(M.displayColor('#1d1d1fff', dark), '#1d1d1fff');
   assert.notEqual(M.displayColor('#5a3a10ff', dark), '#5a3a10ff', 'dark brown flips on a dark page');
   assert.notEqual(M.displayColor('#c0c0c0ff', light), '#c0c0c0ff', 'light grey flips on a light page');
+});
+
+test('colour flipping: the pens\' own colours have twins on a light page, opacity kept', () => {
+  const light = '#f7f7f7', dark = '#1a1a1a';
+  for (const c of M.loadPens()[0].cs) {
+    assert.equal(M.displayColor(c, dark), c, c + ' in dark');
+    assert.notEqual(M.displayColor(c, light), M.flip(c), c + ' has a chosen twin');
+    assert.ok(M.contrast(M.displayColor(c, light), light) >= 3, c + ' shows in light');
+  }
+  assert.equal(M.displayColor('#ffffff80', light), '#1d1d1f80');
+});
+
+test('pens: six colours and three sizes each; older settings carry over', () => {
+  const three = M.loadPens();
+  assert.equal(three.length, 3);
+  for (const p of three) { assert.equal(p.cs.length, 6); assert.equal(p.ws.length, 3); }
+  assert.notEqual(three[0].cs, three[1].cs, 'each pen has its own');
+  assert.deepEqual(M.loadPens(three), three, 'saved and loaded');
+  assert.deepEqual(M.loadPens(null), three);
+  const old = [{ c: '#1d1d1fff', w: 2.2, pr: true }, { c: '#c26a128c', w: 9, pr: false }, { c: '#2554c7ff', w: 1.2, pr: true }];
+  assert.deepEqual(M.loadPens(old), three, 'the old starting pens become the new ones');
+  const own = M.loadPens([{ c: '#112233ff', w: 7.5, pr: false }])[0];
+  assert.equal(own.cs[own.ci], '#112233ff', 'a colour of one\'s own is kept');
+  assert.equal(own.ws[own.wi], 7.5, 'and a width');
+  assert.equal(own.pr, false);
+  const few = M.loadPens([{ cs: ['#112233ff', '#445566ff', '#778899ff'], ws: [1, 2, 3], ci: 2, wi: 0 }])[0];
+  assert.deepEqual([few.cs.length, few.cs[few.ci], few.cs[5]], [6, '#778899ff', '#ffffffff'], 'saved with three colours: three more');
+  const bad = M.loadPens([{ cs: [1], ws: ['x', -1, 99], ci: 7, wi: null }])[0];
+  assert.deepEqual(bad, { ...three[0], ws: [1.2, 2.2, 14] });
 });
 
 // ---------- milestone 4: edits as before/after pairs ----------

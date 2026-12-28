@@ -125,7 +125,7 @@ Every operation is saved to IndexedDB as it happens, one small record per stroke
 | `pages` | page id | The page record, plus the view (`x`, `y` in page units and `zoom`) and a small thumbnail (PNG bytes as an ArrayBuffer, not a Blob, which Safari can fail to load back; drawn when leaving the page, showing what the page showed then) |
 | `strokes` | `[page id, stroke id]` | One stroke: `t`, `c`, `w`, `p` |
 | `gone` | `[page id, stroke id]` | A tombstone's `t` |
-| `kv` | name | `pens` (3: colour, width, pressure on or off), `slots` (6 colours), `pen` (active index), `input` (`finger` or `pencil`), `eraser` (mode and size), `name` (this device's name for others), `clip` (the clipboard's strokes), `undo:<page id>` (undo and redo), `lastPage`, `corner` (where the toolbar sits: `tl`, `tr`, `bl` or `br`), `relayDown` (the last try at the relay failed), and the one-time flags `pencilPrompted`, `undoHinted`, `installHinted` |
+| `kv` | name | `pens` (3, each with its colours `cs`, widths `ws`, the chosen one of each `ci` and `wi`, and pressure `pr`; one colour `c` and width `w` before Dec 28, 2026, converted on loading), `pen` (active index), `input` (`finger` or `pencil`), `eraser` (mode, the three sizes, the chosen one), `name` (this device's name for others), `clip` (the clipboard's strokes), `undo:<page id>` (undo and redo), `lastPage`, `corner` (where the toolbar sits: `tl`, `tr`, `bl` or `br`), `relayDown` (the last try at the relay failed), and the one-time flags `pencilPrompted`, `undoHinted`, `installHinted` |
 
 Database name `elaboramus`, version 1. `localStorage` holds only `elab.client`.
 

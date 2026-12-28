@@ -632,6 +632,7 @@
       if (pinch) restart();
       g.panning = true;
       C.hold(true);
+      if (touches.size > 1) U().scrollHintSeen();
     } else if (pinch) {
       restart();
     }

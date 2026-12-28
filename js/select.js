@@ -250,10 +250,18 @@
     place(clip, dx, dy);
   }
 
-  function recolor(c) {
+  // One colour or one width for everything selected.
+  function restyle(look) {
     if (!sel) return;
-    const pairs = P.byIds(sel.ids).filter(s => s.c !== c).map(s => [s, { id: s.id, c, w: s.w, p: s.p }]);
+    const pairs = P.byIds(sel.ids).map(s => [s, { id: s.id, c: s.c, w: s.w, p: s.p, ...look }]).filter(([a, b]) => a.c !== b.c || a.w !== b.w);
     if (pairs.length) P.edit(pairs);
+  }
+  const recolor = c => restyle({ c }), resize = w => restyle({ w });
+  // The colour and the width that all of it has, or null where they differ.
+  function look() {
+    if (!sel) return null;
+    const ss = P.byIds(sel.ids), all = k => (ss.length && ss.every(s => s[k] === ss[0][k]) ? ss[0][k] : null);
+    return { c: all('c'), w: all('w') };
   }
 
   function remove() {
@@ -286,7 +294,7 @@
 
   window.Elab.select = {
     down, move, up, cancel, longPress,
-    arm, end, selectAll, copy, duplicate, paste, recolor, remove, loadClip,
+    arm, end, selectAll, copy, duplicate, paste, recolor, resize, look, remove, loadClip,
     has: () => !!sel,
     busy: () => !!drag,
     armed: () => armed,

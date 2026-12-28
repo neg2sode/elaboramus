@@ -59,7 +59,7 @@
     $('bin-items').replaceChildren(...pages.slice().reverse().map((r, i) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.setAttribute('aria-label', 'Put back ' + (Elab.model.pageName(r) || 'page ' + (i + 1) + ' of ' + n));
+      b.setAttribute('aria-label', 'Put back ' + (Elab.model.pageName(r) || 'board ' + (i + 1) + ' of ' + n));
       const th = document.createElement('span');
       th.className = 'thumb';
       th.append(picture(r, url.get(r.id)));
@@ -80,7 +80,7 @@
     }));
     $('bin-none').hidden = n > 0;
     $('bin-hint').hidden = !n;
-    $('bin').setAttribute('aria-label', n ? 'Bin, ' + n + (n === 1 ? ' page' : ' pages') : 'Bin, empty');
+    $('bin').setAttribute('aria-label', n ? 'Bin, ' + n + (n === 1 ? ' board' : ' boards') : 'Bin, empty');
     unsure();                          // the question was about what was inside before
   }
   // The images showing a page in the bin, for a thumbnail that needs redrawing.
@@ -119,7 +119,7 @@
     const r = await S.updatePage(id, x => { x.binned = Date.now(); });
     await slide();
     if (r) play('gulp');
-    else home.toast('Couldn’t move the page to the bin.');
+    else home.toast('Couldn’t move the board to the bin.');
   }
 
   async function putBack(id, rect, byKey) {

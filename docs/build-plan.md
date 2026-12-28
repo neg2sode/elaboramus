@@ -143,7 +143,7 @@ These were decided on purpose; keep them unless the owner changes them:
 - Three toolbar buttons: Page menu, Pen, Eraser. Settings open on a second tap of the selected item.
 - Finger drawing is the default everywhere; the choice is saved per device.
 - A pen is colour, width and pressure on or off. No pen types and no pencil texture.
-- Exactly 3 pens, 6 colour slots, and at most 4 devices per page.
+- Exactly 3 pens, 6 colours and 3 sizes for each (since Dec 28, 2026), and at most 4 devices per page.
 - No server of our own. The relay carries only encrypted handshakes and must stay swappable; QR pairing stays as the fallback.
 - No frameworks or runtime npm packages.
 

@@ -118,14 +118,15 @@
 <link rel="stylesheet" href="css/app.css">
 
 <!-- ---------- Home ---------- -->
-<main id="home" aria-label="All pages">
+<main id="home" aria-label="All boards">
   <header class="home-head">
     <div class="home-title">
       <h1 id="title"><span id="brand">Elaboramus</span> <span id="board">Whiteboard</span></h1>
       <p id="count">&nbsp;</p>
     </div>
     <div class="home-actions">
-      <button id="join" class="btn" type="button" aria-label="Join a shared page"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>Join</button>
+      <button id="input-mode" class="btn" type="button" data-m="finger" aria-label="Draw with: Finger. Tap to change"><svg width="20" height="20" class="i-finger" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 15.5v-7a1.6 1.6 0 0 1 3.2 0v4.7l4 .9a2.3 2.3 0 0 1 1.8 2.6l-.4 2.2a3.4 3.4 0 0 1-3.4 2.8h-2.2a3.6 3.6 0 0 1-2.8-1.4l-3.3-4.1a1.4 1.4 0 0 1 2-1.9z"/><path d="M7.3 9.8a4.9 4.9 0 1 1 9.6 0"/></svg><svg width="20" height="20" class="i-pencil" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/><path d="M14 7l3 3"/></svg><span id="input-name">Finger</span></button>
+      <button id="join" class="btn" type="button" aria-label="Join a shared board"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>Join</button>
       <button id="import" class="btn" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>Import</button>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
     </div>
@@ -162,68 +163,56 @@
 </main>
 
 <!-- ---------- Page ---------- -->
-<canvas id="c" aria-label="Drawing page" role="img"></canvas>
+<canvas id="c" aria-label="Drawing board" role="img"></canvas>
 <div id="live-ink" aria-hidden="true"><canvas id="live"></canvas><canvas id="tip"></canvas></div>
 <svg id="outline" aria-hidden="true"><g><path class="under"/><path class="dash"/></g></svg>
 <div id="scroller"><div id="space"></div></div>
 
 <nav id="bar" aria-label="Tools">
-  <button id="menu-btn" aria-label="Page menu" aria-expanded="false" aria-controls="menu" title="Page menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg><span id="live-dot" aria-hidden="true" hidden></span></button>
+  <button id="menu-btn" aria-label="Board menu" aria-expanded="false" aria-controls="menu" title="Board menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg><span id="live-dot" aria-hidden="true" hidden></span></button>
   <span class="sep" aria-hidden="true"></span>
-  <button id="pen" class="on" aria-pressed="true" aria-expanded="false" aria-controls="panel" aria-label="Pen. Tap again for pen settings" title="Pen (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/><path d="M14 7l3 3"/></svg><span id="pen-bar" aria-hidden="true"></span></button>
+  <button id="pen" class="on" aria-pressed="true" aria-expanded="false" aria-controls="panel" aria-label="Pen. Tap again for pen settings" title="Pen (P)"><svg class="i-lasso" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c5 0 8.5 2.6 8.5 6s-3.5 6-8.5 6c-1.2 0-2.3-.1-3.3-.4M6 15c-1.6-1.1-2.5-2.9-2.5-5C3.5 6.6 7 4 12 4" stroke-dasharray="3 2.6"/><path d="M7 15.5c-1 1.6-.6 3.4 1 4.5"/></svg><svg class="i-pen" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.4L15.8 5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.4 18.8z"/><path d="M14 7l3 3"/></svg><span id="pen-bar" aria-hidden="true"></span></button>
   <button id="eraser" aria-pressed="false" aria-expanded="false" aria-controls="eraser-panel" aria-label="Eraser. Tap again for eraser settings" title="Eraser (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19.5L3.9 14.9a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-8.6 8.6z"/><path d="M8.5 19.5H20"/><path d="M7.5 9l7.5 7.5"/></svg></button>
 </nav>
 
 <div id="panel-wrap" hidden>
   <div id="panel" role="dialog" aria-label="Pen">
     <div class="panel-main">
-      <div class="pp-width">
-        <div id="widths" role="radiogroup" aria-label="Width"></div>
-        <label id="fine" class="fine" hidden>
-          <input id="fine-range" type="range" min="0.8" max="14" step="0.1" aria-label="Width, fine-tune">
-          <span id="fine-val" aria-hidden="true"></span>
-        </label>
-        <label class="pressure">Pressure <input id="pressure" type="checkbox" switch></label>
-      </div>
+      <div id="pens" class="at-bar" role="radiogroup" aria-label="Pens"></div>
       <span class="vsep" aria-hidden="true"></span>
       <div id="slots" role="radiogroup" aria-label="Colours"></div>
       <span class="vsep" aria-hidden="true"></span>
-      <div id="pens" role="radiogroup" aria-label="Pens"></div>
-    </div>
-    <div class="panel-foot">
-      <span class="foot-label">Draw with</span>
-      <div id="drawwith" role="radiogroup" aria-label="Draw with">
-        <button type="button" role="radio" data-m="finger">Finger</button>
-        <button type="button" role="radio" data-m="pencil">Apple Pencil only</button>
+      <div class="pp-size">
+        <div id="sizes" class="sizes" role="radiogroup" aria-label="Size"></div>
+        <label class="pressure">Pressure <input id="pressure" type="checkbox" switch></label>
       </div>
-      <span id="foot-hint"></span>
     </div>
   </div>
 </div>
 
 <div id="eraser-panel" role="dialog" aria-label="Eraser" hidden>
-  <div id="erase-mode" class="seg" role="radiogroup" aria-label="Erase">
-    <button type="button" role="radio" data-m="stroke">Stroke</button>
-    <button type="button" role="radio" data-m="area">Area</button>
+  <div class="panel-main" role="radiogroup" aria-label="Erase">
+    <button id="erase-stroke" type="button" role="radio" aria-label="Whole strokes" title="Whole strokes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12.5c1.6-6.5 4.5-8.5 5.7-4s2.6 5.5 4.2 1 3.8-4.8 4.9-1.5 2 2.2 4.2 0"/><path d="M13.5 18.5h7"/></svg></button>
+    <span class="vsep" aria-hidden="true"></span>
+    <div class="pp-size"><div id="erase-sizes" class="sizes" role="radiogroup" aria-label="Only the ink under the eraser"></div></div>
   </div>
-  <div id="erase-sizes" role="radiogroup" aria-label="Size"></div>
 </div>
 
-<div id="menu" role="dialog" aria-label="Page menu" hidden>
-  <a href="#/" class="wide leave" aria-label="Leave, back to all pages"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Leave</a>
+<div id="menu" role="dialog" aria-label="Board menu" hidden>
+  <a href="#/" class="wide leave" aria-label="Leave, back to all boards"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Leave</a>
   <div id="together" hidden>
     <span id="menu-sub"></span>
     <div id="people" class="people" role="list" aria-label="People drawing"></div>
   </div>
   <!-- Draw together: the page's QR code, there as soon as the menu opens (pair-qr.js). -->
   <div id="invite">
-    <div id="invite-qr" role="img" aria-label="QR code to join this page"></div>
+    <div id="invite-qr" role="img" aria-label="QR code to join this board"></div>
     <div id="invite-line"><span id="invite-code"></span><button id="invite-copy" type="button">Copy link</button></div>
     <button id="m-together" class="wide" type="button" hidden><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>Draw together<span class="progress" aria-hidden="true"><i></i></span></button>
   </div>
   <div class="menu-list">
     <button id="m-name" class="row" type="button"><span id="menu-name"></span></button>
-    <input id="menu-rename" type="text" aria-label="Page name" placeholder="Name this page" maxlength="200" enterkeyhint="done" autocomplete="off" hidden>
+    <input id="menu-rename" type="text" aria-label="Board name" placeholder="Name this board" maxlength="200" enterkeyhint="done" autocomplete="off" hidden>
     <button id="m-export" class="row" type="button" aria-expanded="false" aria-controls="export-row">Export…</button>
     <div id="export-row" class="menu-grid" hidden>
       <button type="button" data-x="png">PNG</button>
@@ -243,7 +232,7 @@
 <div id="sel-colours" class="pill-menu" role="menu" aria-label="Colour" hidden></div>
 
 <span id="tap-ring" aria-hidden="true" hidden></span>
-<div id="tap-menu" class="pill-menu" role="menu" aria-label="Page" hidden>
+<div id="tap-menu" class="pill-menu" role="menu" aria-label="Board" hidden>
   <button type="button" role="menuitem" data-a="select"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c5 0 8.5 2.6 8.5 6s-3.5 6-8.5 6c-1.2 0-2.3-.1-3.3-.4M6 15c-1.6-1.1-2.5-2.9-2.5-5C3.5 6.6 7 4 12 4" stroke-dasharray="3 2.6"/><path d="M7 15.5c-1 1.6-.6 3.4 1 4.5"/></svg>Select</button>
   <button type="button" role="menuitem" data-a="all">Select all</button>
   <button type="button" role="menuitem" data-a="paste">Paste</button>
