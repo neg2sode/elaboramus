@@ -222,6 +222,7 @@
     hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
     drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
     lastT = e.timeStamp;
+    once = Elab.model.unrepeated({ x: e.clientX, y: e.clientY, t: e.timeStamp });
     capture(e);
     ender = false; far = 0;
     if (P().opening()) { early.push({ evs: [raw(e)], done: false }); return; }
@@ -501,6 +502,7 @@
 
   // When each sample of a batch was taken (model.js, spread).
   let lastT = 0;
+  let once = null;                        // leaves out samples delivered twice (model.js, unrepeated)
   function timesOf(l) {
     const at = Elab.model.spread(l.map(ev => ev.timeStamp), lastT);
     lastT = at[at.length - 1];
@@ -512,7 +514,9 @@
     if (debug !== false) debugCount(e, evs);
     const opening = early.length && early[early.length - 1].evs;
     far = Math.max(far, Math.hypot(e.clientX - drawAt.x, e.clientY - drawAt.y));
-    const l = evs.length ? evs : [e], at = timesOf(l);
+    const l = once.add((evs.length ? evs : [e]).map(ev => ({ x: ev.clientX, y: ev.clientY, t: ev.timeStamp, ev }))).map(q => q.ev);
+    if (!l.length) return;
+    const at = timesOf(l);
     for (const [i, ev] of l.entries()) {
       if (opening) opening.push(raw(ev, at[i])); else P().move(pagePoint(ev, at[i]));
       const t = Math.max(ev.timeStamp, hist[hist.length - 1].t + SAMPLE_MS);
@@ -542,7 +546,7 @@
   function up(e) {
     if (e.pointerType === 'pen') penSeen(e);
     const cancelled = e.type === 'pointercancel' || e.type === 'touchcancel';
-    note(e.pointerType + (cancelled ? ' CANCELLED' : ' up'));
+    note(e.pointerType + (cancelled ? ' CANCELLED' : ' up') + (e.pointerId === drawId && once.dropped ? ', ' + once.dropped + ' samples came twice' : ''));
     refused.delete(e.pointerId);
     // The first finger of a two-finger tap to lift leaves no dot and moves no selection.
     const ofTap = e.pointerType === 'touch' && twoTap.pending();

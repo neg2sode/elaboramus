@@ -119,6 +119,41 @@
     return out;
   }
 
+  // Safari can deliver the first samples of a quick Pencil stroke twice: some
+  // ten of them, the same places in the same order, after which it goes on
+  // (iPad, Dec 28, 2026). Drawn, the line went back and forth over itself, and
+  // smoothed, the start of a quick circle folded over. `add` takes the samples
+  // of one event ({x, y, t}, in CSS px and as given) and returns those that are
+  // new. A pen may well come back to a place, so a repeat only counts as one
+  // when the sample after it repeats too, or its time is already past.
+  const AGAIN_BACK = 2, AGAIN_LAST = 64;       // CSS px back from the pen; samples remembered
+  function unrepeated(first) {
+    let seen = [first], at = -1, late = first.t;       // `at`: how far a repeat under way has come
+    const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y;
+    return {
+      dropped: 0,
+      add(l) {
+        const out = [];
+        l.forEach((q, i) => {
+          const end = seen.length - 1, pen = seen[end];
+          if (at >= 0) {
+            let k = at + 1;
+            while (k <= end && k < at + 4 && !same(q, seen[k])) k++;
+            at = k <= end && same(q, seen[k]) ? k : -1;
+          }
+          if (at < 0 && Math.hypot(q.x - pen.x, q.y - pen.y) > AGAIN_BACK) {
+            at = seen.findIndex((s, k) => k < end && same(q, s) && (q.t < late || l.length === 1 || same(l[i + 1], seen[k + 1])));
+          }
+          late = Math.max(late, q.t);
+          if (at >= 0) { this.dropped++; if (at === end) at = -1; return; }
+          seen.push(q); out.push(q);
+        });
+        if (at < 0 && seen.length > AGAIN_LAST) seen = seen.slice(-AGAIN_LAST);
+        return out;
+      },
+    };
+  }
+
   // ---------- from the pen's samples to a stroke ----------
   // Raw samples {x, y, pr, t} in (`add`, t in ms), the stroke's points out (`p`,
   // [x, y, pr, …], with their times in `ts`).
@@ -1288,7 +1323,7 @@
     PAGE_W,
     exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, spread, trace, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled, rubSpeed: (p, unit, times) => { const z = zigzag(p, unit, LOOSE); return z ? rubSpeed(z, times) / unit : 0; },
+    clock, order, clean, roundPoints, widthAt, spread, unrepeated, trace, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled, rubSpeed: (p, unit, times) => { const z = zigzag(p, unit, LOOSE); return z ? rubSpeed(z, times) / unit : 0; },
     sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, segDist, steady, lassoPick, clusters, morph,
     toHex8, contrast, flip, displayColor, parseCssColor, loadPens,
     migratePaper,

@@ -654,6 +654,46 @@ test('spread: samples that share a timestamp are taken evenly, and the line stay
   }
 });
 
+// The Pencil's own samples of a quick circle whose start came out folded
+// (iPad, Dec 28, 2026), from the dots `?debug` draws; about 4.1 ms apart.
+const quickCircle = [
+  401.8, 736.8, 396.2, 730.8, 390.8, 725.8, 385.2, 721.2, 379.8, 718.2, 373.2, 715.8, 366.8, 714.8, 358.2, 714.8,
+  348.8, 716.8, 340.8, 719.8, 330.8, 725.8, 321.8, 732.8, 313.2, 741.2, 303.8, 752.2, 296.2, 763.8, 290.8, 774.2,
+  284.8, 788.8, 280.8, 802.2, 278.2, 815.8, 277.8, 829.2, 278.8, 841.8, 281.8, 852.2, 286.8, 862.2, 294.2, 870.8,
+  302.8, 876.8, 313.8, 880.8, 327.2, 881.8, 339.2, 880.8, 356.2, 875.8, 373.2, 869.2, 390.2, 860.2, 408.2, 849.2,
+  425.8, 836.8, 443.8, 822.8, 460.2, 808.2, 475.8, 793.8, 489.2, 779.8, 500.2, 767.2, 508.2, 756.8, 512.8, 748.2,
+  514.8, 741.8, 515.2, 736.2, 513.2, 731.8, 507.8, 728.2, 500.2, 726.2, 490.8, 726.2, 478.8, 727.8, 465.2, 732.2,
+  451.2, 738.8, 437.2, 746.8, 423.2, 756.8, 409.2, 767.2, 395.8, 778.8, 383.2, 790.2, 372.2, 801.8, 362.8, 813.2,
+  354.8, 823.8, 349.2, 832.8, 345.2, 841.8, 343.2, 848.8, 343.2, 855.2, 343.8, 859.8,
+];
+const circle = Array.from({ length: quickCircle.length / 2 }, (_, i) => ({ x: quickCircle[2 * i], y: quickCircle[2 * i + 1], pr: 0.3, t: 4.1 * i }));
+const unrepeat = evs => { const u = M.unrepeated(evs[0][0]); return [evs[0][0], ...evs.slice(1).flatMap(l => u.add(l))]; };
+const inEvents = (l, n) => { const out = []; for (let i = 0; i < l.length; i += n) out.push(l.slice(i, i + n)); return out; };
+
+test('unrepeated: samples delivered twice are drawn once, however they are split up', () => {
+  const plain = traced(circle, 28).p;
+  for (const size of [1, 2, 3, 5]) for (const from of [0, 1, 4]) for (const to of [8, 12, 16, 24]) for (const stamp of ['own', 'new']) {
+    const again = circle.slice(from, to).map((q, i) => (stamp === 'own' ? q : { ...q, t: circle[to - 1].t + 0.1 * (i + 1) }));
+    const what = `${from} to ${to} again, ${size} at a time, ${stamp} times`;
+    const apart = [[circle[0]], ...inEvents(circle.slice(1, to), 2), ...inEvents(again, size), ...inEvents(circle.slice(to), 2)];
+    const joined = [[circle[0]], ...inEvents(circle.slice(1, to), 2), ...inEvents([...again, ...circle.slice(to)], size)];
+    for (const evs of [apart, joined]) {
+      const l = unrepeat(evs);
+      assert.deepEqual(l, circle, what);
+      assert.deepEqual(traced(l, 28).p, plain, what);
+    }
+  }
+});
+
+test('unrepeated: a pen that comes back over its own line, or rests, keeps its samples', () => {
+  const l = [];
+  for (let i = 0; i <= 30; i++) l.push({ x: 50, y: 100 + 2 * i, t: 4 * i });           // down, and up the same way
+  for (let i = 1; i <= 30; i++) l.push({ x: 50, y: 160 - 2 * i, t: 120 + 4 * i });
+  for (let i = 1; i <= 5; i++) l.push({ x: 50, y: 100, t: 240 + 4 * i });              // held still
+  assert.equal(unrepeat([[l[0]], ...inEvents(l.slice(1), 2)]).length, l.length);
+  assert.equal(unrepeat([[circle[0]], ...inEvents(circle.slice(1), 2)]).length, circle.length);
+});
+
 test('trace: starts and ends where the pen did, and the ink ahead of it reaches the pen and hardly moves later', () => {
   for (const at of Object.values(hands)) {
     const l = samples(at, 700, 8.333, 4, 0.06), tr = M.trace({ reach: 28, tauMs: 15, unit: 1, w: 2, pressure: true }), seen = [];
