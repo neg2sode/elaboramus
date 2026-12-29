@@ -377,7 +377,8 @@ test('colour flipping: the default palette shows as designed in both modes', () 
   }
   assert.notEqual(M.displayColor('#1d1d1fff', dark), '#1d1d1fff');
   assert.notEqual(M.displayColor('#5a3a10ff', dark), '#5a3a10ff', 'dark brown flips on a dark page');
-  assert.notEqual(M.displayColor('#c0c0c0ff', light), '#c0c0c0ff', 'light grey flips on a light page');
+  assert.notEqual(M.displayColor('#e0e0e0ff', light), '#e0e0e0ff', 'light grey flips on a light page');
+  assert.equal(M.displayColor('#53d768ff', light), '#53d768ff', 'a bright colour stays bright on a light page');
 });
 
 test('colour flipping: the pens\' own colours have twins on a light page, opacity kept', () => {
@@ -385,8 +386,9 @@ test('colour flipping: the pens\' own colours have twins on a light page, opacit
   for (const c of M.loadPens()[0].cs) {
     assert.equal(M.displayColor(c, dark), c, c + ' in dark');
     assert.notEqual(M.displayColor(c, light), M.flip(c), c + ' has a chosen twin');
-    assert.ok(M.contrast(M.displayColor(c, light), light) >= 3, c + ' shows in light');
+    assert.ok(M.contrast(M.displayColor(c, light), light) >= 1.7, c + ' shows in light');
   }
+  assert.deepEqual(M.loadPens()[0].cs.slice(3).map(c => M.displayColor(c, light)), ['#fb3142ff', '#53d768ff', '#167efaff']);
   assert.equal(M.displayColor('#ffffff80', light), '#1d1d1f80');
 });
 
@@ -404,9 +406,19 @@ test('pens: six colours and three sizes each; older settings carry over', () => 
   assert.equal(own.ws[own.wi], 7.5, 'and a width');
   assert.equal(own.pr, false);
   const few = M.loadPens([{ cs: ['#112233ff', '#445566ff', '#778899ff'], ws: [1, 2, 3], ci: 2, wi: 0 }])[0];
-  assert.deepEqual([few.cs.length, few.cs[few.ci], few.cs[5]], [6, '#778899ff', '#ffffffff'], 'saved with three colours: three more');
+  assert.deepEqual([few.cs.length, few.cs[few.ci], few.cs[5]], [6, '#778899ff', '#066deaff'], 'saved with three colours: three more');
   const bad = M.loadPens([{ cs: [1], ws: ['x', -1, 99], ci: 7, wi: null }])[0];
-  assert.deepEqual(bad, { ...three[0], ws: [1.2, 2.2, 14] });
+  assert.deepEqual(bad, { ...three[0], ws: [1.2, 5.2, 14] });
+});
+
+test('pens: saved before Dec 29, 2026, what was never changed follows the new start', () => {
+  const W = '#ffffffff', cs = [W, '#6fd3b6ff', '#edb447ff', W, W, W], ws = [1.2, 2.2, 9], three = M.loadPens();
+  const was = [{ cs, ws, ci: 0, wi: 1, pr: true }, { cs, ws, ci: 2, wi: 2, pr: false }, { cs, ws, ci: 1, wi: 0, pr: true }];
+  assert.deepEqual(M.loadPens(was), three);
+  const own = M.loadPens([{ cs: [W, W, W, W, '#112233ff', W], ws: [1, 3, 9], ci: 3, wi: 2, pr: true }])[0];
+  assert.deepEqual([own.cs, own.ws, own.ci, own.wi], [[W, W, W, '#ce0213ff', '#112233ff', '#066deaff'], [1, 3, 9], 0, 2]);
+  const kept = { ...three[0], cs: [...three[0].cs.slice(0, 5), W], ws: [1.2, 2.2, 9], ci: 5 };
+  assert.deepEqual(M.loadPens([kept])[0], kept, 'white and 2.2 chosen since then stay');
 });
 
 // ---------- milestone 4: edits as before/after pairs ----------

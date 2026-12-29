@@ -10,10 +10,10 @@
   let peerCount = 0, peerList = [], myName = '';
   let tool = 'pen', pens = M.loadPens(), penIx = 0;
   let inputMode = 'finger', pencilPrompted = false, undoHinted = false, client = '';
-  let sizing = false;                  // the chosen size is open, its slider over all three
+  let choosing = false;                // the three sizes are out, in place of the chosen one's slider
   // The eraser: whole strokes, or only the ink under it (three sizes, CSS px radius, each can be changed).
   const ERASE_MIN = 4, ERASE_MAX = 40, ERASE_SIZES = [6, 14, 28];
-  let eraseMode = 'stroke', eraseSizes = [...ERASE_SIZES], eraseSize = 1, eraseSizing = false;
+  let eraseMode = 'stroke', eraseSizes = [...ERASE_SIZES], eraseSize = 1, eraseChoosing = false;
   const cur = () => pens[penIx] || pens[0];
   const look = p => ({ c: p.cs[p.ci], w: p.ws[p.wi], pr: p.pr });    // what a pen draws with now
   const pen = () => look(cur());
@@ -101,7 +101,7 @@
   const eraserOpen = () => !$('eraser-panel').hidden;
   function openEraser() {
     closeMenu(); closePanel();
-    eraseSizing = false;
+    eraseChoosing = false;
     renderEraser();
     $('eraser-panel').hidden = false;
     scrollToBar($('eraser-panel'));
@@ -111,14 +111,24 @@
     $('eraser-panel').hidden = true;
     $('eraser').setAttribute('aria-expanded', 'false');
   }
+  // The size's slider is there with Whole strokes too: using it, or tapping the
+  // size, switches to erasing only the ink under the eraser.
+  function eraseArea() {
+    if (eraseMode === 'area') return;
+    eraseMode = 'area';
+    $('erase-stroke').setAttribute('aria-checked', 'false');
+    $('erase-sizes').classList.add('sizing');
+    saveEraser();
+  }
   function renderEraser() {
     const area = eraseMode === 'area';
     $('erase-stroke').setAttribute('aria-checked', String(!area));
     sizeRow($('erase-sizes'), {
-      sizes: eraseSizes, at: area ? eraseSize : -1, open: eraseSizing, min: ERASE_MIN, max: ERASE_MAX, step: 1,
+      sizes: eraseSizes, at: eraseSize, open: !eraseChoosing, min: ERASE_MIN, max: ERASE_MAX, step: 1,
       draw: r => `<span class="ring" style="width:${r + 4}px;height:${r + 4}px"></span>`,
-      choose: i => { eraseMode = 'area'; eraseSize = i; saveEraser(); },
-      toggle: on => { eraseSizing = on; },
+      choose: i => { eraseSize = i; eraseChoosing = false; saveEraser(); },
+      toggle: on => { if (eraseMode === 'area') eraseChoosing = !on; else eraseArea(); },
+      use: eraseArea, off: !area, label: area ? '' : 'Only the ink under the eraser',
       change: saveEraser,
       render: renderEraser,
     });
@@ -126,7 +136,7 @@
   function saveEraser() { saveKv('eraser', { mode: eraseMode, size: eraseSize, sizes: eraseSizes }); }
   function selectPen(ix) {
     if (!pens[ix]) return;
-    penIx = ix; tool = 'pen'; sizing = false;
+    penIx = ix; tool = 'pen'; choosing = false;
     savePens(); refresh(); renderPanel();
   }
 
@@ -202,7 +212,7 @@
   const panelOpen = () => !$('panel-wrap').hidden;
   function openPanel() {
     closeMenu(); closeEraser();
-    sizing = false;
+    choosing = false;
     holdSelection();
     renderPanel();
     $('panel-wrap').hidden = false;
@@ -239,18 +249,18 @@
     if (inp.value.toLowerCase() !== hex8) inp.value = hex8.slice(0, 7);
   }
 
-  // Three sizes in a row, the pens' and the eraser's: tap to choose, tap the
-  // chosen one again and it takes up the whole row, with a slider to change it.
-  // A tap on its picture gives the row back.
+  // A size, the pens' and the eraser's: its picture and a slider to change it.
+  // A tap on the picture brings out the three sizes in its place; choosing one
+  // brings its slider back. With no size chosen (o.at -1) the three are out.
   function sizeRow(box, o) {
-    box.classList.toggle('sizing', o.open);
+    box.classList.toggle('sizing', o.open && !o.off);      // its background: this is what is chosen
     box.setAttribute('role', o.open ? 'group' : 'radiogroup');
     const button = i => {
       const b = document.createElement('button'), on = i === o.at;
       b.type = 'button';
       b.innerHTML = o.draw(o.sizes[i]);
       if (!o.open) { b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', on); }
-      b.setAttribute('aria-label', o.open ? 'Done, back to the three sizes' : 'Size ' + (i + 1) + (on ? ', selected. Tap again to change this size' : ''));
+      b.setAttribute('aria-label', o.open ? o.label || 'Size ' + (i + 1) + '. Tap to choose another' : 'Size ' + (i + 1) + (on ? ', selected. Tap again for its slider' : ''));
       b.addEventListener('click', e => {
         if (on) o.toggle(!o.open); else o.choose(i);
         o.render();
@@ -264,6 +274,7 @@
     inp.type = 'range'; inp.min = o.min; inp.max = o.max; inp.step = o.step;
     inp.value = o.sizes[o.at];
     inp.setAttribute('aria-label', 'Size');
+    if (o.use) for (const t of ['pointerdown', 'input']) inp.addEventListener(t, o.use);
     inp.addEventListener('input', () => { o.sizes[o.at] = Number(inp.value); b.innerHTML = o.draw(o.sizes[o.at]); fill(); });
     inp.addEventListener('change', o.change);
     fill();
@@ -285,7 +296,7 @@
   function lassoChanged() {
     if (X.has() === !!held) return;
     holdSelection();
-    sizing = false;
+    choosing = false;
     refresh();
     if (panelOpen()) renderPanel();
   }
@@ -299,9 +310,9 @@
     const keepSize = () => { if (p === held) X.resize(p.ws[p.wi]); else savePens(); };
 
     sizeRow($('sizes'), {
-      sizes: p.ws, at: p.wi, open: sizing, min: 0.8, max: 14, step: 0.1, draw: line,
-      choose: i => { p.wi = i; keepSize(); },
-      toggle: on => { sizing = on; },
+      sizes: p.ws, at: p.wi, open: p.wi >= 0 && !choosing, min: 0.8, max: 14, step: 0.1, draw: line,
+      choose: i => { p.wi = i; choosing = false; keepSize(); },
+      toggle: on => { choosing = !on; },
       change: keepSize,
       render: () => { if (!held) tool = 'pen'; refresh(); renderPanel(); },
     });
@@ -313,7 +324,7 @@
       if (i === p.ci) {
         const l = document.createElement('label');
         l.className = 'slot sel';
-        l.innerHTML = `<span class="sw" style="background:${shown}"></span>`;
+        l.innerHTML = `<span class="sw" style="--c:${shown}"></span>`;
         const inp = document.createElement('input');
         inp.type = 'color';
         inp.setAttribute('aria-label', 'Colour ' + (i + 1) + ', selected. Tap again to change this colour');
@@ -331,9 +342,9 @@
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', 'false');
       b.setAttribute('aria-label', 'Colour ' + (i + 1));
-      b.innerHTML = `<span class="sw" style="background:${shown}"></span>`;
+      b.innerHTML = `<span class="sw" style="--c:${shown}"></span>`;
       b.addEventListener('click', () => {
-        p.ci = i; sizing = false;
+        p.ci = i; choosing = false;
         if (p === held) X.recolor(p.cs[i]); else { tool = 'pen'; savePens(); }
         refresh(); renderPanel();
       });
@@ -363,7 +374,7 @@
     // Closing the picker unchanged keeps the colour, not how it looks here.
     if (c !== M.toHex8(C.show(p.cs[i]))) p.cs[i] = c;
     const sw = inp.parentElement.querySelector('.sw');
-    if (sw) sw.style.background = C.show(p.cs[i]);
+    if (sw) sw.style.setProperty('--c', C.show(p.cs[i]));
     refresh();
     const b = $('pens').children[pens.indexOf(p)];
     if (b) b.innerHTML = penSvg(look(p));
@@ -533,12 +544,15 @@
     refresh();
   }
 
-  // ---------- first-use prompts ----------
+  // ---------- first-use notes ----------
+  // The first Apple Pencil on this device switches to it, without asking; only
+  // once, so Finger chosen on Home afterwards stays.
   function pencilSeen() {
     if (pencilPrompted || inputMode === 'pencil') return;
     pencilPrompted = true;
     S.kvSet('pencilPrompted', true);
-    $('prompt').hidden = false;
+    setInputMode('pencil');
+    toast('Apple Pencil detected, so switched to Apple Pencil mode. Change it on Home.', 7000);
   }
   // Shown once, on a device with touch: when someone reaches for the eraser
   // soon after drawing, which is when undo would have done.
@@ -1085,11 +1099,9 @@
         else { openEraser(); if (fromKeyboard(e)) focusFirst($('eraser-panel')); }
       } else setTool('eraser');
     });
-    tap($('erase-stroke'), () => { eraseMode = 'stroke'; eraseSizing = false; saveEraser(); renderEraser(); });
+    tap($('erase-stroke'), () => { eraseMode = 'stroke'; eraseChoosing = false; saveEraser(); renderEraser(); });
     $('pressure').addEventListener('change', e => { cur().pr = e.target.checked; savePens(); renderPanel(); });
     tap($('input-mode'), switchInput);
-    tap($('prompt-yes'), () => { $('prompt').hidden = true; setInputMode('pencil'); toast('Only Apple Pencil draws, fingers scroll. Change it on Home, beside Join.'); });
-    tap($('prompt-no'), () => { $('prompt').hidden = true; });
 
     wireBar();
 

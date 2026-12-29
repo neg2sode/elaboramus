@@ -656,7 +656,7 @@
     return new Promise(res => c.toBlob(b => res(b), 'image/png'));
   }
   // Which thumbnail a page record needs: look, clock and view.
-  const thumbKey = (clock, view) => (dark ? 'd' : 'l') + ':' + (clock || 0) +
+  const thumbKey = (clock, view) => (dark ? 'd' : 'l2') + ':' + (clock || 0) +
     (view ? ':' + [view.x, view.y, view.zoom].map(n => Math.round((n || 0) * 10) / 10).join(',') : '');
 
   // Where a saved view puts the visible page in this window (CSS px): its
