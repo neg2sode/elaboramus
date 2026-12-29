@@ -1,0 +1,41 @@
+#!/bin/sh
+# The local test server (tools/serve.py), in the background:
+#
+#     tools/server start      and print the addresses
+#     tools/server stop
+#     tools/server            is it running?
+#
+# It goes on when the Terminal window is closed, until stopped or a restart.
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+log="${TMPDIR:-/tmp}/elaboramus-server.log"
+
+# Whatever listens on our ports, but only if it is serve.py: nothing else is ever stopped.
+running() {
+  for pid in $(lsof -nP -t -iTCP:8000 -iTCP:8443 -sTCP:LISTEN 2>/dev/null | sort -u); do
+    case "$(ps -o command= -p "$pid")" in *serve.py*) echo "$pid" ;; esac
+  done
+}
+addresses() {
+  echo "  This Mac:  http://localhost:8000"
+  if [ -f "$root/private/https/server.key" ]; then echo "  iPad:      https://$(scutil --get LocalHostName).local:8443"; fi
+}
+
+case "${1:-status}" in
+  start)
+    if [ -n "$(running)" ]; then echo "Already running."; addresses; exit 0; fi
+    nohup python3 "$root/tools/serve.py" >"$log" 2>&1 </dev/null &
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      if [ -n "$(running)" ] && curl -s -o /dev/null http://localhost:8000/; then echo "Started."; addresses; exit 0; fi
+      sleep 0.25
+    done
+    echo "It didn't start:" >&2; tail -n 3 "$log" >&2; exit 1 ;;
+  stop)
+    pids="$(running)"
+    if [ -z "$pids" ]; then echo "Not running."; exit 0; fi
+    kill $pids
+    echo "Stopped." ;;
+  status)
+    if [ -n "$(running)" ]; then echo "Running."; addresses; else echo "Not running."; fi ;;
+  *) echo "Use: tools/server start, stop or status" >&2; exit 2 ;;
+esac
