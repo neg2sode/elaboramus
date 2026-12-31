@@ -70,8 +70,11 @@
 <div id="boot" role="status" aria-label="Loading"><div class="sheet"></div><svg width="64" height="64" aria-hidden="true"></svg><span class="word" aria-hidden="true">Elaboramus</span></div>
 <script>
   // The loading screen in `el`: to(f) says how much has loaded (0 to 1) and the
-  // name fills at that pace; finish() fills what is left, then resolves.
+  // name fills at that pace; finish() fills what is left, then resolves. From the
+  // copy on the device all is there at once, so on Home the filling takes LEAST ms
+  // in any case: seen whole, not as a flicker.
   window.bootScreen = function (el) {
+    var LEAST = 1000;
     var word = el.querySelector('.word'), at = 0, goal = 0, last = performance.now(), t0 = last, end = null, off = false;
     function draw() { word.style.setProperty('--p', at.toFixed(4)); }
     function frame(now) {
@@ -94,8 +97,10 @@
         return new Promise(function (res) {
           var now = performance.now(), unseen = document.documentElement.classList.contains('to-page') && now - t0 < 400;
           if (unseen || document.hidden) { off = true; res(); return; }
-          end = { t: now, from: at, ms: 150 + 300 * (1 - at), done: res };
-          setTimeout(res, 900);          // whatever happens, the app isn't kept waiting
+          var ms = 150 + 300 * (1 - at);
+          if (!document.documentElement.classList.contains('to-page')) ms = Math.max(ms, LEAST - (now - t0));
+          end = { t: now, from: at, ms: ms, done: res };
+          setTimeout(res, ms + 450);          // whatever happens, the app isn't kept waiting
         });
       }
     };

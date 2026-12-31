@@ -398,7 +398,7 @@
   }
   function switchInput() {
     setInputMode(inputMode === 'finger' ? 'pencil' : 'finger');
-    toast(inputMode === 'finger' ? 'Fingers draw, two fingers scroll' : 'Only Apple Pencil draws, fingers scroll');
+    tip(inputMode === 'finger' ? 'finger' : 'pencilOnly');
     if (inputMode === 'finger') scrollSeen();
   }
 
@@ -472,8 +472,8 @@
     openTapMenu(x, y);
   }
 
-  function armLasso() { X.arm('lasso'); toast('Draw a loop to select'); }
-  function armSpace(y) { X.arm('space', y); toast('Drag down to add space'); }
+  function armLasso() { X.arm('lasso'); tip('lasso'); }
+  function armSpace(y) { X.arm('space', y); tip('space'); }
 
   const undo = () => { X.end(); stepBack(true); };
   const redo = () => { X.end(); stepBack(false); };
@@ -552,7 +552,7 @@
     pencilPrompted = true;
     S.kvSet('pencilPrompted', true);
     setInputMode('pencil');
-    toast('Apple Pencil detected, so switched to Apple Pencil mode. Change it on Home.', 7000);
+    tip('pencil');
   }
   // Shown once, on a device with touch: when someone reaches for the eraser
   // soon after drawing, which is when undo would have done.
@@ -566,7 +566,7 @@
   function maybeHoldHint() {
     if (holdHinted || !touched || inputMode !== 'finger' || ++strokes < 6) return;
     holdSeen();
-    toast('Hold a finger still to select or paste');
+    tip('hold');
   }
   // Shown once: a finger's line ends low on the screen, where the next one
   // needs more page. Not to someone who has scrolled with two fingers already.
@@ -576,26 +576,33 @@
   function maybeScrollHint() {
     if (scrollHinted || tool !== 'pen' || inputMode !== 'finger' || !lastUp || !lastUp.finger || lastUp.y < innerHeight * 0.75) return false;
     scrollSeen();
-    toast('Scroll with two fingers');
+    tip('scroll');
     return true;
   }
   function maybeUndoHint() {
     if (undoHinted || !touched || performance.now() - drewAt > JUST_DREW_MS) return;
     undoHinted = true;
     S.kvSet('undoHinted', true);
-    toast('Tap with two fingers to undo');
+    tip('undo');
   }
 
   // Shown once, the first time someone comes back to Home from a page with ink,
   // in Safari on iPad or iPhone when Elaboramus isn't on the Home Screen yet.
   // Safari may clear a website's storage after weeks without a visit; a Home
-  // Screen app keeps its pages, and opens without a network.
+  // Screen app keeps its pages, and opens without a network. Its storage is its
+  // own, though: boards made in Safari don't come along (maybeCarryHint).
   let installHinted = false;
   function maybeInstallHint() {
     if (installHinted || navigator.standalone !== false) return;
     installHinted = true;
     S.kvSet('installHinted', true);
-    toast('To keep your boards safe and open them offline, add Elaboramus to your Home Screen from the Share menu.', 9000);
+    tip('install');
+  }
+  // Shown once, in the Home Screen app, while it has no boards yet.
+  async function maybeCarryHint() {
+    if (navigator.standalone !== true || !atHome() || $('grid').querySelector('a.card') || await S.kvGet('carryHinted')) return;
+    S.kvSet('carryHinted', true);
+    tip('carry');
   }
 
   // ---------- keyboard ----------
@@ -660,12 +667,40 @@
 
   // ---------- toast ----------
   let toastT = 0;
-  function toast(text, ms) {
+  function toast(text, ms, look = '') {
     const t = $('toast');
-    t.textContent = text; t.hidden = false;
+    t.textContent = text; t.className = look; t.hidden = false;
     clearTimeout(toastT);
     toastT = setTimeout(() => { t.hidden = true; }, ms || 4000);
   }
+
+  // Every tip: its words, and for how long. Short ones: people don't read long
+  // text. `node tools/tips.mjs` takes a picture of each.
+  const TIPS = {
+    pencil: ['Switched to Apple Pencil. Change it on Home.', 7000],
+    finger: ['Fingers draw, two fingers scroll'],
+    pencilOnly: ['Only Apple Pencil draws, fingers scroll'],
+    scroll: ['Scroll with two fingers'],
+    undo: ['Tap with two fingers to undo'],
+    hold: ['Hold a finger still to select or paste'],
+    lasso: ['Draw a loop to select'],
+    space: ['Drag down to add space'],
+    install: ['Add to Home Screen to draw in full screen', 10000],
+    carry: ['Boards in Safari? Export them there, Import here', 7000],
+  };
+  // No website can add itself to the Home Screen; it goes through Safari's Share
+  // button. So `install` carries that button's symbol, and on an iPad, where the
+  // button is always at the top right, sits below it and points up. On an iPhone
+  // its place depends on the version and the tab layout.
+  const onIPad = () => navigator.maxTouchPoints > 1 && /iPad|Macintosh/.test(navigator.userAgent);
+  function tip(name) {
+    const [text, ms] = TIPS[name];
+    toast(text, ms, name === 'install' ? (onIPad() ? 'share up' : 'share') : '');
+    if (name === 'install') $('toast').insertAdjacentHTML('afterbegin', '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 6.5 12 2.7l4 3.8M8.5 10H6.5a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5h-2"/></svg>');
+  }
+
+  // On an iPad it stands where Home's buttons are; any tap brings those back.
+  addEventListener('pointerdown', () => { const t = $('toast'); if (t.classList.contains('up')) t.hidden = true; }, true);
 
   // ---------- Home ----------
   let urls = [], homeT = 0, homeGen = 0;
@@ -896,6 +931,7 @@
       else if (atHome()) await landTitle(b);
       else fadeAway(b);
       drawBoard(false);
+      maybeCarryHint();
     });
   }
   // The loading screen's name shrinks into its place in Home's title, over Home,
@@ -1284,7 +1320,7 @@
   }
 
   window.Elab.ui = {
-    tool: () => tool, pen, setTool,
+    tool: () => tool, pen, setTool, tip, tips: Object.keys(TIPS),
     eraser: () => ({ mode: eraseMode, r: eraseSizes[eraseSize] }), selectPen, refresh, toast,
     inputMode: () => inputMode, pencilSeen, fingerTap, holdMenu, undo, redo,
     selectionChanged: placeSelMenu,

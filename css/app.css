@@ -156,7 +156,9 @@ body.at-home .pill-menu, body.at-home #tap-ring { display: none; }
 .board-tool.chalk { width: 7px; height: 20px; margin: -20px 0 0 -3px; border-radius: 2px; transform-origin: 50% 100%; background: var(--text); }
 .board-tool.dust { width: 2px; height: 2px; border-radius: 50%; background: var(--sub); }
 #count { margin: 4px 0 0; font-size: 14px; color: var(--sub); }
-.home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-actions { display: flex; flex-wrap: wrap; gap: 8px; transition: opacity .25s, visibility .25s; }
+/* The tip below Safari's Share button takes their place for a moment. */
+body:has(#toast.up:not([hidden])) .home-actions { opacity: 0; visibility: hidden; }
 .btn {
   all: unset; cursor: pointer; box-sizing: border-box; height: 46px; padding: 0 14px; border-radius: 14px;
   background: var(--raised); border: 1px solid var(--line); color: var(--text);
@@ -372,6 +374,14 @@ button.person:focus-visible { outline: 2px solid var(--text); outline-offset: 2p
   font-size: 14px; color: var(--text);
   pointer-events: none;   /* only text: a stroke can start on it */
 }
+/* Add to Home Screen, with the symbol of Safari's Share button. */
+#toast.share { display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(400px, calc(100vw - 168px)); }
+#toast.share svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* On an iPad it points at that button: third from the right in Safari's toolbar. */
+#toast.up { animation: tip-in .25s .15s both; left: auto; right: 20px; top: calc(env(safe-area-inset-top) + 12px); bottom: auto; transform: none; }
+@keyframes tip-in { from { opacity: 0; } }
+#toast.up::before { content: ''; position: absolute; top: -7px; right: 94px; width: 12px; height: 12px; border-radius: 3px 0 0; transform: rotate(45deg);
+  background: inherit; border: solid var(--line); border-width: 1px 0 0 1px; }
 #toast[hidden] { display: none; }
 
 /* ---------- pen and eraser panels ---------- */

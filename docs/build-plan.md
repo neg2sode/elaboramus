@@ -107,6 +107,7 @@ Some behaviour only shows on real devices. Before calling milestones 3, 6, 7 and
 - [ ] Airplane mode on one device: it keeps drawing; it merges after reconnecting
 - [ ] A guest Wi-Fi that blocks devices shows the "Couldn't connect" message
 - [ ] Added to the Home Screen, with Airplane mode on: the app opens, pages show, drawing works
+- [ ] The same on a Wi-Fi with no internet behind it: it opens within about 3 s
 - [ ] After a new deploy, the second visit shows the new version
 - [ ] Desktop: every toolbar button, panel and menu works with Tab, arrow keys, Enter and Escape
 - [ ] Apple Pencil lines are as smooth as finger lines, and the tip keeps up without overshooting turns

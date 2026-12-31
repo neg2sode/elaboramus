@@ -4,7 +4,9 @@
    script and stylesheet link in index.html, so a deployed asset URL never
    changes content: those are served from the cache first. The page itself is
    fetched from the network first (so a new deploy shows up on the next
-   visit) and falls back to the cached copy when offline. Locally (VERSION
+   visit) and falls back to the cached copy when offline, or when the network
+   hasn't answered within PATIENCE ms: on a Wi-Fi that connects but leads
+   nowhere the app didn't open at all. Locally (VERSION
    'dev') everything goes to the network first, so edits show on reload.
 
    Only this site's own files are handled; the relay (ntfy.sh) and anything
@@ -13,6 +15,7 @@
 
 const VERSION = 'dev';
 const CACHE = 'elaboramus-' + VERSION;
+const PATIENCE = 1500;
 
 // Everything index.html loads (versioned when deployed); test/sw.test.js
 // checks this against index.html. STATIC files keep their plain address: the
@@ -42,9 +45,7 @@ if (typeof module === 'object' && module.exports) {
   module.exports = { ASSETS, STATIC };
 } else {
   self.addEventListener('install', e => {
-    e.waitUntil(caches.open(CACHE)
-      .then(c => c.addAll(['./', ...ASSETS.map(versioned), ...STATIC]))
-      .then(() => self.skipWaiting()));
+    e.waitUntil(keepAll().then(() => self.skipWaiting()));
   });
 
   self.addEventListener('activate', e => {
@@ -69,16 +70,36 @@ if (typeof module === 'object' && module.exports) {
   });
 }
 
+// Keep this version: its page and everything that page loads. Just after a
+// deploy the browser, or the site, may still give out the page before; its
+// scripts aren't among these, and it wouldn't open offline. Then nothing is
+// kept, the last version stays, and the browser tries again on a later visit.
+async function keepAll() {
+  const page = await fetch('./', { cache: 'reload' });
+  if (!page.ok || (VERSION !== 'dev' && !(await page.clone().text()).includes('?v=' + VERSION))) throw new Error('not this version\'s page');
+  const cache = await caches.open(CACHE);
+  await cache.addAll([...ASSETS.map(versioned), ...STATIC.map(p => new Request(p, { cache: 'reload' }))]);
+  await cache.put('./', page);
+}
+
 async function networkFirst(req, fallback) {
   const cache = await caches.open(CACHE);
-  try {
-    const res = await (VERSION === 'dev' ? fetchFresh(req.url) : fetch(req));
-    if (res.ok) cache.put(fallback || req, res.clone());
+  const net = (VERSION === 'dev' ? fetchFresh(req.url) : fetch(req)).then(res => {
+    // A newer page isn't kept here: its scripts come with its own version.
+    if (res.ok && (VERSION === 'dev' || !fallback)) cache.put(fallback || req, res.clone());
     return res;
+  });
+  const kept = () => cache.match(fallback || req, { ignoreSearch: !fallback && VERSION === 'dev' });
+  let timer;
+  const late = new Promise(res => { timer = setTimeout(res, PATIENCE); }).then(kept).then(hit => hit || net);
+  try {
+    return await Promise.race([net, late]);
   } catch (err) {
-    const hit = await cache.match(fallback || req, { ignoreSearch: !fallback && VERSION === 'dev' });
+    const hit = await kept();
     if (hit) return hit;
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
