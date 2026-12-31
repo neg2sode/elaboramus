@@ -2,11 +2,14 @@
 
    The deploy replaces VERSION with the commit sha and adds ?v=<sha> to every
    script and stylesheet link in index.html, so a deployed asset URL never
-   changes content: those are served from the cache first. The page itself is
-   fetched from the network first (so a new deploy shows up on the next
-   visit) and falls back to the cached copy when offline, or when the network
-   hasn't answered within PATIENCE ms: on a Wi-Fi that connects but leads
-   nowhere the app didn't open at all. Locally (VERSION
+   changes content. The page and all it loads come from the copy on the device,
+   so every launch is the same with a good network, a bad one or none. A new
+   deploy is looked for and fetched, whole, behind the loading screen, which
+   fills meanwhile (index.html, renew); on a slow network it shows on the launch
+   after. (The page
+   came from the network first until Dec 31, 2026: the launch after a deploy
+   then waited for every new file, white in dark mode too.) Other files come
+   from the network, or the copy if it hasn't answered in PATIENCE ms. Locally (VERSION
    'dev') everything goes to the network first, so edits show on reload.
 
    Only this site's own files are handled; the relay (ntfy.sh) and anything
@@ -48,9 +51,10 @@ if (typeof module === 'object' && module.exports) {
     e.waitUntil(keepAll().then(() => self.skipWaiting()));
   });
 
+  // The version before stays too: a page of it may still be loading its files.
   self.addEventListener('activate', e => {
     e.waitUntil(caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k.startsWith('elaboramus-') && k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('elaboramus-') && k !== CACHE).slice(0, -1).map(k => caches.delete(k))))
       .then(() => self.clients.claim()));
   });
 
@@ -61,7 +65,7 @@ if (typeof module === 'object' && module.exports) {
     if (url.origin !== self.location.origin) return;
     if (req.mode === 'navigate') {
       // Any address on the site is the one page (#/page/…, #482917, ?sysundo).
-      e.respondWith(networkFirst(req, './'));
+      e.respondWith(VERSION === 'dev' ? networkFirst(req, './') : cacheFirst(req, './'));
     } else if (VERSION === 'dev' || !url.searchParams.has('v')) {
       e.respondWith(networkFirst(req, null));
     } else {
@@ -78,8 +82,21 @@ async function keepAll() {
   const page = await fetch('./', { cache: 'reload' });
   if (!page.ok || (VERSION !== 'dev' && !(await page.clone().text()).includes('?v=' + VERSION))) throw new Error('not this version\'s page');
   const cache = await caches.open(CACHE);
-  await cache.addAll([...ASSETS.map(versioned), ...STATIC.map(p => new Request(p, { cache: 'reload' }))]);
+  const files = [...ASSETS.map(versioned), ...STATIC];
+  let kept = 0;
+  const all = await Promise.all(files.map(async f => {
+    const res = await fetch(f, { cache: 'reload' });
+    if (!res.ok) throw new Error(f + ': ' + res.status);
+    const body = await res.blob();
+    tell(++kept, files.length);
+    return [f, new Response(body, { headers: res.headers })];
+  }));
+  await Promise.all(all.map(([f, res]) => cache.put(f, res)));
   await cache.put('./', page);
+}
+// How far along it is, for the loading screen.
+async function tell(kept, of) {
+  for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage({ kept, of });
 }
 
 async function networkFirst(req, fallback) {
@@ -113,11 +130,11 @@ async function fetchFresh(url) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-async function cacheFirst(req) {
+async function cacheFirst(req, page) {
   const cache = await caches.open(CACHE);
-  const hit = await cache.match(req);
+  const hit = await cache.match(page || req) || (!page && await caches.match(req));
   if (hit) return hit;
   const res = await fetch(req);
-  if (res.ok) cache.put(req, res.clone());
+  if (res.ok && !page) cache.put(req, res.clone());      // a page only with its files (keepAll)
   return res;
 }

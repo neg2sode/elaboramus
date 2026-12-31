@@ -2,7 +2,6 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <!-- Light and dark follow the system. These come first and need no other file,
      so the first paint already has the right colour. -->
 <meta name="color-scheme" content="light dark">
@@ -29,6 +28,7 @@
   .to-page #boot .word { animation: boot-in .3s .4s both; }
   @keyframes boot-in { from { opacity: 0; } }
 </style>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -69,49 +69,49 @@
      32 px, or a lot of text, and the name alone is too little. -->
 <div id="boot" role="status" aria-label="Loading"><div class="sheet"></div><svg width="64" height="64" aria-hidden="true"></svg><span class="word" aria-hidden="true">Elaboramus</span></div>
 <script>
-  // iPadOS can open the Home Screen app in a small window and then stretch it,
-  // page and all: everything 1366/1024 too large, the name down at the right
-  // (iPad, Dec 31, 2026). The app never zooms the page itself, so any zoom is
-  // that one: giving the viewport anew ends it. Until then the loading screen is
-  // fitted to what can be seen.
-  (function () {
-    var vv = window.visualViewport, meta = document.querySelector('meta[name=viewport]'), usual = meta.content, busy = 0;
-    function again() {
-      if (busy) return;
-      meta.content = usual.replace('minimum-scale=1', 'minimum-scale=.99');
-      busy = setTimeout(function () { meta.content = usual; busy = setTimeout(function () { busy = 0; }, 100); }, 50);
-    }
-    function look() {
-      var off = !!vv && Math.abs(vv.scale - 1) > .01, b = document.getElementById('boot');
-      if (off) again();
-      if (b) {
-        b.style.transformOrigin = '0 0';
-        b.style.transform = off ? 'translate(' + vv.offsetLeft + 'px,' + vv.offsetTop + 'px) scale(' + 1 / vv.scale + ')' : '';
-      }
-    }
-    (function frame() { look(); if (document.getElementById('boot')) requestAnimationFrame(frame); })();
-    if (vv) vv.addEventListener('resize', look);
-    addEventListener('pageshow', look);
-    // In case the zoom isn't told to the page.
-    if (navigator.standalone === true) { again(); setTimeout(again, 300); addEventListener('load', again); }
-  })();
   // The loading screen in `el`: to(f) says how much has loaded (0 to 1) and the
   // name fills at that pace; finish() fills what is left, then resolves. From the
   // copy on the device all is there at once, so on Home the filling takes LEAST ms
   // in any case: seen whole, not as a flicker.
-  window.bootScreen = function (el) {
-    var LEAST = 1000;
-    var word = el.querySelector('.word'), at = 0, goal = 0, last = performance.now(), t0 = last, end = null, off = false;
+  // iPadOS opens the Home Screen app in a window that isn't its final size yet,
+  // and stretches it: the name came up at the bottom right, then jumped to the
+  // middle (iPad, Dec 31, 2026). So there it stays hidden until the window has
+  // kept its size for STILL ms; the filling starts when it shows.
+  // While a new version is looked for and fetched (below), hold(f) keeps the name
+  // from filling past f, and free() lets it go on. `from`: how full it already
+  // was, on a page that takes over from the version before.
+  window.bootScreen = function (el, from) {
+    var LEAST = 1000, STILL = 300, SOONEST = 500, LATEST = 2000;
+    var word = el.querySelector('.word'), app = navigator.standalone === true, shown = !app || from > 0, size = '', since = 0, asked = null, at = from || 0, goal = 0, held = null, last = performance.now(), t0 = last, begun = from > 0 ? t0 - LEAST : app ? 0 : t0, end = null, off = false;
+    if (!shown) { word.style.opacity = 0; word.style.transition = 'opacity .2s'; }
+    // Whether the window has its size: shows the name, or hides it again at once.
+    function settle(now) {
+      var vv = window.visualViewport, z = vv ? vv.scale : 1, is = [innerWidth, innerHeight, z, vv ? vv.width : 0, vv ? vv.height : 0].join();
+      if (is !== size) { size = is; since = now; }
+      var ok = from > 0 || now - t0 >= LATEST || (now - t0 >= SOONEST && now - since >= STILL && Math.abs(z - 1) < .01);
+      if (ok === shown) return;
+      if (ok && !begun) begun = now;
+      shown = ok;
+      word.style.transitionDuration = ok ? '.2s' : '0s';
+      word.style.opacity = ok ? '' : 0;
+    }
     function draw() { word.style.setProperty('--p', at.toFixed(4)); }
     function frame(now) {
       if (off) return;
       var dt = Math.min(100, Math.max(0, now - last));
       last = now;
+      if (app) settle(now);
+      if (asked && shown && held === null && !end) {
+        var ms = 150 + 300 * (1 - at);
+        if (!document.documentElement.classList.contains('to-page')) ms = Math.max(ms, LEAST - (now - begun));
+        end = { t: now, from: at, ms: ms, done: asked };
+      }
+      if (!begun) { draw(); requestAnimationFrame(frame); return; }
       if (end) {
         var k = Math.min(1, Math.max(0, now - end.t) / end.ms);
         at = end.from + (1 - end.from) * k * (2 - k);
         if (k === 1) { off = true; end.done(); }
-      } else at += (goal - at) * (1 - Math.exp(-dt / 300));
+      } else at += Math.max(0, (held === null ? goal : held) - at) * (1 - Math.exp(-dt / 300));
       draw();
       requestAnimationFrame(frame);
     }
@@ -123,17 +123,23 @@
         return new Promise(function (res) {
           var now = performance.now(), unseen = document.documentElement.classList.contains('to-page') && now - t0 < 400;
           if (unseen || document.hidden) { off = true; res(); return; }
-          var ms = 150 + 300 * (1 - at);
-          if (!document.documentElement.classList.contains('to-page')) ms = Math.max(ms, LEAST - (now - t0));
-          end = { t: now, from: at, ms: ms, done: res };
-          setTimeout(res, ms + 450);          // whatever happens, the app isn't kept waiting
+          asked = res;
+          // Whatever happens, the app isn't kept waiting (a hold ends by itself, below).
+          (function guard() { setTimeout(held === null ? res : guard, held === null ? (app ? LATEST : 0) + LEAST + 450 : 250); })();
         });
-      }
+      },
+      hold: function (f) { held = f; },
+      free: function () { held = null; },
+      at: function () { return shown && !off ? at : 0; },      // 0 while it can't be seen
+      over: function () { return off; }
     };
   };
   (function () {
     // The scripts and stylesheet below; test/sw.test.js checks the number.
-    var FILES = 15, here = {}, n = 0, screen = window.booting = bootScreen(document.getElementById('boot'));
+    var FILES = 15, here = {}, n = 0, from = 0;
+    try { from = +sessionStorage.getItem('boot') || 0; sessionStorage.removeItem('boot'); } catch (e) {}
+    var screen = window.booting = bootScreen(document.getElementById('boot'), from);
+    if (!from) renew(screen);
     if (!window.PerformanceObserver) return;
     try {
       new PerformanceObserver(function (list, me) {
@@ -144,6 +150,50 @@
         screen.to(.9 * n / FILES);       // the last tenth is opening the pages (ui.js)
       }).observe({ type: 'resource', buffered: true });
     } catch (e) {}
+
+    // The app opens from the copy on the device (sw.js). Opened on Home, it looks
+    // for a new version first: the name fills as that is fetched, and the page
+    // is loaded anew under the loading screen, which goes on where it was. No
+    // answer in LOOK ms, nothing new for STALL ms, or MOST ms in all: it opens as
+    // it is, and the new version shows next time. Not for a link to a board or a
+    // pairing code, which shouldn't wait, nor lose the code.
+    function renew(screen) {
+      var LOOK = 1500, STALL = 3000, MOST = 12000, START = .3, FULL = .92;
+      var sw = navigator.serviceWorker, timer = 0, over = false;
+      if (!sw || !sw.controller || !/^(#\/?)?$/.test(location.hash)) return;
+      function stop() { over = true; clearTimeout(timer); screen.free(); }
+      function wait(ms) { clearTimeout(timer); timer = setTimeout(stop, ms); }
+      screen.hold(START);
+      wait(LOOK);
+      sw.getRegistration().then(function (r) { return r.update().then(function (u) { return u || r; }); }).then(function (r) {
+        var next = r.installing || r.waiting;
+        if (over) return;
+        if (!next) { stop(); return; }
+        wait(STALL);
+        if (sw.startMessages) sw.startMessages();
+        setTimeout(stop, MOST);
+        sw.addEventListener('message', function (e) {
+          if (over || !e.data || !e.data.of) return;
+          screen.hold(START + (FULL - START) * e.data.kept / e.data.of);
+          wait(STALL);
+        });
+        function go() {
+          if (over) return;
+          if (next.state === 'redundant') { stop(); return; }
+          if (next.state !== 'activated') return;
+          screen.hold(FULL);
+          (function swap() {
+            if (over || screen.over()) return;
+            if (screen.at() < FULL - .04) { setTimeout(swap, 30); return; }
+            try { sessionStorage.setItem('boot', screen.at()); } catch (e) { stop(); return; }   // without it, this could go round and round
+            over = true;
+            location.reload();
+          })();
+        }
+        next.addEventListener('statechange', go);
+        go();
+      }).catch(stop);
+    }
   })();
 </script>
 <link rel="stylesheet" href="css/app.css">

@@ -928,7 +928,7 @@
     b.dataset.done = '';
     return window.booting.finish().then(async () => {
       if (calm() || document.hidden) b.remove();
-      else if (atHome() && !b.style.transform) await landTitle(b);     // fitted into a zoomed window: see index.html
+      else if (atHome()) await landTitle(b);
       else fadeAway(b);
       drawBoard(false);
       maybeCarryHint();
