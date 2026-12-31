@@ -542,8 +542,7 @@
 
   // The tip of the live stroke: its newest piece, which paintLive leaves for
   // the next point, drawn now through the pen's latest position and the
-  // points the browser predicts ahead of it ([x, y, …] in page units, at the
-  // last pressure). Cleared and redrawn on every move, never saved.
+  // points predicted ahead of it ([x, y, pressure, …] in page units). Cleared and redrawn on every move, never saved.
   // Only the area the last tip covered is cleared (clearing the whole layer
   // on every pen move cost time on large screens).
   let tip = null, tipRect = null;
@@ -556,10 +555,9 @@
     const from = Math.max(0, d - 1);
     const ext = { c: live.c, w: live.w, p: p.slice(from * 3) };
     if (tip) {
-      const pr = p[p.length - 1];
-      for (let i = 0; i + 1 < tip.length; i += 2) {
+      for (let i = 0; i + 2 < tip.length; i += 3) {
         const L = ext.p.length;
-        if (Math.hypot(tip[i] - ext.p[L - 3], tip[i + 1] - ext.p[L - 2]) > 0.05) ext.p.push(tip[i], tip[i + 1], pr);
+        if (Math.hypot(tip[i] - ext.p[L - 3], tip[i + 1] - ext.p[L - 2]) > 0.05) ext.p.push(tip[i], tip[i + 1], tip[i + 2]);
       }
     }
     const m = ext.p.length / 3;

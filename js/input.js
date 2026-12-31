@@ -75,7 +75,9 @@
   let shut = null;                    // the last finger refused because the Pencil was drawing: its pointerdown
   let trackDue = false;               // fingers moved since the last frame
   const down_ = new Set();            // every touch on the screen, palms and ignored ones too
-  let hist = [];                      // the drawing pointer's recent positions, for prediction
+  let hist = [];                      // the drawing pointer's recent positions and pressure, for prediction
+  let penPr = 0.5;                    // the Pencil's last pressure that wasn't 0
+  let tipLen = 0;                     // how far ahead of the pen the tip was last drawn (CSS px)
   // How far ahead the tip is drawn when the browser can't predict (ms, CSS px).
   // The Pencil's 240 points a second give a steady speed, so it can look
   // further ahead than a finger.
@@ -205,6 +207,20 @@
     claimId = null;
     X().up();
   }
+  // Where the Pencil lifted. Safari tells it only with the lift itself, up to
+  // 17 px past the last move of a fast stroke, whose end was missing. A small
+  // step is left out: a dot stays a dot. The lift's own pressure is 0, so the last one counts.
+  const LIFT_MIN = 2;
+  function lastSample(e) {
+    if (drawType !== 'pen' || !once || early.length) return;
+    const b = hist[hist.length - 1], d = Math.hypot(e.clientX - b.x, e.clientY - b.y);
+    note('  lifted ' + d.toFixed(1) + ' px and ' + (e.timeStamp - b.t).toFixed(0) + ' ms after the last move; the tip was ' + tipLen.toFixed(1) + ' px ahead');
+    if (d < LIFT_MIN || !once.add([{ x: e.clientX, y: e.clientY, t: e.timeStamp }]).length) return;
+    far = Math.max(far, Math.hypot(e.clientX - drawAt.x, e.clientY - drawAt.y));
+    const q = pagePoint(e, timesOf([e])[0]);
+    q.pr = penPr;
+    P().move(q);
+  }
   function endDraw() {
     drawId = null; drawType = '';
     if (early.length) early[early.length - 1].done = true;
@@ -219,7 +235,8 @@
 
   function startDraw(e) {
     drawId = e.pointerId; drawType = e.pointerType;
-    hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
+    hist = [{ x: e.clientX, y: e.clientY, t: e.timeStamp, pr: e.pressure }];
+    penPr = Math.max(0.05, e.pressure || 0.5); tipLen = 0;
     drawAt = { t: performance.now(), x: e.clientX, y: e.clientY };
     lastT = e.timeStamp;
     once = Elab.model.unrepeated({ x: e.clientX, y: e.clientY, t: e.timeStamp });
@@ -462,11 +479,47 @@
         const sec = (now - debug.t0) / 1000;
         debug.el.textContent = e.pointerType + ': ' + Math.round(debug.n / sec) + ' samples/s, ' +
           Math.round(debug.ev / sec) + ' events/s, ' + Math.round(debug.tm / sec) + ' touchmove/s, ' + Math.round(debug.dup / sec) + ' repeats/s, coalesced ' +
-          (e.getCoalescedEvents ? 'yes' : 'no') + ', strays ' + strays;
+          (e.getCoalescedEvents ? 'yes' : 'no') + ', strays ' + strays + lagText();
       }
       debug.t0 = now; debug.n = 0; debug.ev = 0; debug.tm = 0; debug.dup = 0;
     }
     debug.n += k; debug.ev++;
+  }
+
+  // Behind ?debug, while drawing: how old the newest sample is when it gets here,
+  // how long drawing it takes, and for the browser's prediction and our own how
+  // far ahead they reach and how far off they were once the pen got there.
+  // ?debug&predict=own draws with ours even where the browser has one.
+  const ownOnly = tracing && new URLSearchParams(location.search).get('predict') === 'own';
+  let lag = null;
+  const noLag = () => ({ n: 0, age: 0, work: 0, worst: 0, by: { browser: { n: 0, ms: 0, px: 0, off: 0 }, own: { n: 0, ms: 0, px: 0, off: 0 } }, due: [] });
+  function debugLag(e, t0, guesses) {
+    if (!lag || lag.stroke !== drawAt) { lag = lag || noLag(); lag.stroke = drawAt; lag.due = []; }
+    const now = performance.now(), pen = hist[hist.length - 1], a = hist[0];
+    lag.n++; lag.age += t0 - e.timeStamp; lag.work += now - t0; lag.worst = Math.max(lag.worst, now - t0);
+    // Guesses whose time has come: where was the pen then?
+    lag.due = lag.due.filter(g => {
+      if (g.t > pen.t) return true;
+      const i = hist.findIndex(h => h.t >= g.t);
+      if (i > 0) {
+        const p = hist[i - 1], q = hist[i], k = (g.t - p.t) / (q.t - p.t), b = lag.by[g.who];
+        b.n++; b.ms += g.ms; b.px += g.px; b.off += Math.hypot(p.x + (q.x - p.x) * k - g.x, p.y + (q.y - p.y) * k - g.y);
+      }
+      return false;
+    });
+    const speed = pen.t > a.t ? Math.hypot(pen.x - a.x, pen.y - a.y) / (pen.t - a.t) : 0;
+    if (speed < 0.1) return;
+    for (const [who, x, y, at] of guesses) {
+      const px = Math.hypot(x - pen.x, y - pen.y), ms = at > e.timeStamp ? at - e.timeStamp : px / speed;
+      lag.due.push({ who, x, y, px, ms, t: pen.t + ms });
+    }
+  }
+  function lagText() {
+    if (!lag || !lag.n) return '';
+    const l = lag, one = (who, b) => (b.n ? '; ' + who + ' predicts ' + (b.ms / b.n).toFixed(0) + ' ms, ' + (b.px / b.n).toFixed(1) + ' px, off by ' + (b.off / b.n).toFixed(1) + ' px' : '; ' + who + ' predicts nothing');
+    lag = { ...noLag(), stroke: l.stroke, due: l.due };
+    return ' | samples ' + (l.age / l.n).toFixed(1) + ' ms old, drawing ' + (l.work / l.n).toFixed(1) + ' ms (slowest ' + l.worst.toFixed(1) + ')' +
+      one('Safari', l.by.browser) + one('ours', l.by.own) + (ownOnly ? ' (ours drawn)' : '');
   }
 
   // Behind ?debug, while scrolling: frames a second, frames that came late
@@ -510,6 +563,7 @@
   }
 
   function drawMove(e) {
+    const t0 = tracing ? performance.now() : 0;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     if (debug !== false) debugCount(e, evs);
     const opening = early.length && early[early.length - 1].evs;
@@ -518,9 +572,15 @@
     if (!l.length) return;
     const at = timesOf(l);
     for (const [i, ev] of l.entries()) {
-      if (opening) opening.push(raw(ev, at[i])); else P().move(pagePoint(ev, at[i]));
+      if (opening) opening.push(raw(ev, at[i]));
+      else {
+        // Leaving the glass, the Pencil can report 0: no pressure of its own, so the last one stays.
+        const q = pagePoint(ev, at[i]);
+        if (q.pen) { if (ev.pressure > 0) penPr = q.pr; else q.pr = penPr; }
+        P().move(q);
+      }
       const t = Math.max(ev.timeStamp, hist[hist.length - 1].t + SAMPLE_MS);
-      hist.push({ x: ev.clientX, y: ev.clientY, t });
+      hist.push({ x: ev.clientX, y: ev.clientY, t, pr: ev.pressure });
     }
     if (opening) return;
     // Speed from the last 24 ms: enough Pencil samples to be steady, recent
@@ -531,16 +591,30 @@
     // the pen's speed and turning rate over the last few milliseconds
     // (model.js, predict). It is redrawn on every move, so a wrong guess lasts
     // one frame.
-    const q = C.toPage(e.clientX, e.clientY), tip = [q.x, q.y];
+    let ahead = [e.clientX, e.clientY], ms = 0;
     const pred = e.getPredictedEvents ? e.getPredictedEvents() : [];
-    if (pred.length) {
-      for (const ev of pred) { const r = C.toPage(ev.clientX, ev.clientY); tip.push(r.x, r.y); }
+    const own = () => { const [ahead, most] = PREDICT[e.pointerType] || PREDICT.touch; return Elab.model.predict(hist, ahead, most); };
+    if (pred.length && !ownOnly) {
+      for (const ev of pred) ahead.push(ev.clientX, ev.clientY);
+      ms = pred[pred.length - 1].timeStamp - e.timeStamp;
     } else {
-      const [ahead, most] = PREDICT[e.pointerType] || PREDICT.touch;
-      const ps = Elab.model.predict(hist, ahead, most);
-      for (let i = 0; i < ps.length; i += 2) { const r = C.toPage(ps[i], ps[i + 1]); tip.push(r.x, r.y); }
+      ahead.push(...own());
+    }
+    // No further than the pen will still be on the glass (model.js, liftIn).
+    if (e.pointerType === 'pen') ahead = Elab.model.shorten(ahead, Elab.model.liftIn(hist) / (ms > 0 ? ms : PREDICT.pen[0]));
+    const tip = [];
+    tipLen = 0;
+    for (let i = 0; i < ahead.length; i += 2) {
+      const r = C.toPage(ahead[i], ahead[i + 1]); tip.push(r.x, r.y);
+      if (i) tipLen += Math.hypot(ahead[i] - ahead[i - 2], ahead[i + 1] - ahead[i - 1]);
     }
     P().tip(tip);
+    if (debug) {
+      const guesses = [], ps = own(), n = ps.length, last = pred[pred.length - 1];
+      if (last) guesses.push(['browser', last.clientX, last.clientY, last.timeStamp]);
+      if (n) guesses.push(['own', ps[n - 2], ps[n - 1], 0]);
+      debugLag(e, t0, guesses);
+    }
   }
 
   function up(e) {
@@ -576,7 +650,7 @@
       // from the screen's edge: that was a system gesture, such as Quick Note.
       const edge = drawAt.x < EDGE || drawAt.y < EDGE || drawAt.x > innerWidth - EDGE || drawAt.y > innerHeight - EDGE;
       if (cancelled && drawType === 'pen' && edge) penOff = true;
-      if ((cancelled && (drawType !== 'pen' || edge)) || (ofTap && twoTap.pending())) dropDraw(); else endDraw();
+      if ((cancelled && (drawType !== 'pen' || edge)) || (ofTap && twoTap.pending())) dropDraw(); else { if (!cancelled) lastSample(e); endDraw(); }
       return;
     }
     if (!touches.has(e.pointerId)) return;

@@ -92,6 +92,7 @@ Run `node --test test/` before every commit. The tests cover `js/model.js` and t
 - relay messages: encrypt with one secret, fail to decrypt with another
 - the offline copy lists every file `index.html` loads, and the manifest's icons exist
 - input smoothing: a fast pen is averaged over its window, a finger is unchanged, pressure follows time however often points come, and points sharing a timestamp are spaced one sample apart
+- the ink at the pen has nearly its final width while it is being written, and isn't drawn on past a pen about to lift
 - scribble to erase: rough zigzags and loops over a word, and what must stay ink (writing on, shading, graphs, making a line bolder, older ink)
 - the mesh over a fake relay: 2 and 4 devices link to everyone, a fifth hears the page is full, dropped and one-sided links come back, `bye` stops retries, retries stop after the last step
 

@@ -713,8 +713,8 @@ test('trace: starts and ends where the pen did, and the ink ahead of it reaches 
       tr.add(q);
       if (i < 30) return;
       const a = tr.ahead(), n = a.length;
-      assert.ok(Math.hypot(a[n - 2] - q.x, a[n - 1] - q.y) < 0.6, 'reaches the pen');
-      if (i < l.length - 30) for (let k = 0; k < n; k += 2) seen.push([a[k], a[k + 1]]);
+      assert.ok(Math.hypot(a[n - 3] - q.x, a[n - 2] - q.y) < 0.6, 'reaches the pen');
+      if (i < l.length - 30) for (let k = 0; k < n; k += 3) seen.push([a[k], a[k + 1]]);
     });
     tr.end();
     const p = tr.p, n = p.length, last = l[l.length - 1], q = M.sampleStroke({ p, w: 2 });
@@ -727,6 +727,41 @@ test('trace: starts and ends where the pen did, and the ink ahead of it reaches 
       assert.ok(d < 0.8, 'moved by ' + d.toFixed(2));
     }
   }
+});
+
+test('tip: a pen about to lift is not drawn on past its end, one that goes on is', () => {
+  const h = f => [0, 4, 8, 12, 16, 20, 24].map(t => ({ t, pr: f(t) }));
+  assert.equal(M.liftIn(h(() => 0.4)), Infinity);
+  assert.equal(M.liftIn(h(t => 0.1 + t / 100)), Infinity);
+  assert.ok(M.liftIn(h(t => 0.4 + 0.02 * Math.sin(t))) > 100, 'a tremble in pressure changes nothing');
+  assert.ok(Math.abs(M.liftIn(h(t => 0.4 - t * 0.4 / 30)) - 6) < 0.01, 'gone in 6 ms');
+  assert.equal(M.liftIn(h(t => (t < 24 ? 0.4 : 0))), 0);
+  assert.equal(M.liftIn([{ t: 0, pr: 0.3 }]), Infinity);
+  const p = [0, 0, 10, 0, 10, 10];
+  assert.deepEqual(M.shorten(p, Infinity), p);
+  assert.deepEqual(M.shorten(p, 0), [0, 0]);
+  assert.deepEqual(M.shorten(p, 0.75), [0, 0, 10, 0, 10, 5]);
+});
+
+// The width at the pen while writing, against the width kept there in the end.
+test('trace: the ink at the pen has nearly its final width at once, not when it settles', () => {
+  for (const w of [2, 5.2]) for (const at of Object.values(hands)) {
+    const l = samples(at, 300, 8.333, 4, 0.06).map(q => ({ ...q, pr: Math.max(0.05, 0.5 * (1 - Math.exp(-q.t / 20))) }));
+    const tr = M.trace({ reach: 28, tauMs: 15, unit: 1, w, pressure: true });
+    const seen = l.map(q => { tr.add(q); const a = tr.ahead(); return { t: q.t, now: a.length ? a[a.length - 1] : tr.p[tr.p.length - 1], settled: tr.p[tr.p.length - 1] }; });
+    tr.end();
+    let off = 0, was = 0, n = 0;
+    for (const s of seen) {
+      if (s.t < 8 || s.t > 150) continue;
+      let k = 0; while (k < tr.ts.length - 1 && tr.ts[k] < s.t) k++;
+      const kept = tr.p[k * 3 + 2];
+      off += Math.abs(s.now - kept); was += Math.abs(s.settled - kept); n++;
+      assert.ok(s.now < kept + 0.08, 'not fatter than it ends up');
+    }
+    assert.ok(off < was * 0.5, `off by ${(off / n).toFixed(3)}, at the settled width ${(was / n).toFixed(3)}`);
+  }
+  const flat = M.trace({ reach: 28, tauMs: 15, unit: 1, w: 2, pressure: false });
+  for (let i = 0; i < 40; i++) { flat.add({ x: 3 * i, y: 0, pr: i / 40, t: 4 * i }); assert.ok(flat.ahead().every((v, k) => k % 3 !== 2 || v === 0.5)); }
 });
 
 test('trace: a tap is a dot; without pressure the width never changes; a jump in pressure comes gently', () => {

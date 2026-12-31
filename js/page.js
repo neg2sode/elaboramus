@@ -265,7 +265,7 @@
     if (!sendT) sendT = setTimeout(sendPoints, 40);
   }
 
-  // Where the pen is now and is predicted to be next ([x, y, …] in page
+  // Where the pen is now and is predicted to be next (`pts`, [x, y, …] in page
   // units): drawn ahead of the live stroke, never kept. The way there follows
   // the last samples; a straight line cut the corner of every quick letter,
   // which then moved as the stroke caught up.
@@ -274,9 +274,9 @@
   function tip(pts) {
     if (!cur) return;
     const way = line.ahead(), n = way.length;
-    if (!n) { C.setTip(pts); return; }
-    const dx = way[n - 2] - pts[0], dy = way[n - 1] - pts[1];
-    for (let i = 2; i + 1 < pts.length; i += 2) way.push(pts[i] + dx, pts[i + 1] + dy);
+    const dx = n ? way[n - 3] - pts[0] : 0, dy = n ? way[n - 2] - pts[1] : 0;
+    const pr = n ? way[n - 1] : cur.p[cur.p.length - 1];
+    for (let i = n ? 2 : 0; i + 1 < pts.length; i += 2) way.push(pts[i] + dx, pts[i + 1] + dy, pr);
     C.setTip(way);
   }
 

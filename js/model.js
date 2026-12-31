@@ -171,7 +171,10 @@
   //
   // A point settles once the samples `reach` ms after it are in. Until then
   // `ahead()` gives the way on to the pen, worked out the same way from the
-  // samples there are; it is drawn meanwhile, never kept.
+  // samples there are; it is drawn meanwhile, never kept. Its width follows the
+  // pressure up to now, as the kept points' will: at the width of the last
+  // settled point, 30 to 45 ms old, a stroke began thin and its weight came in
+  // behind the pen (found after a user reported lag, Dec 31, 2026).
   //
   // Points are at least MIN_STEP CSS px apart (`unit`: page units per CSS px).
   // A stroke's line passes beside its points, not through them (see stroke
@@ -238,12 +241,14 @@
         return p.length > n;
       },
       ahead() {
-        const out = held ? [held.x, held.y] : [];
+        const out = held ? [held.x, held.y, held.pr] : [];
         let last = held || before;
         for (let i = next; i < buf.length; i++) {
-          const a = read(i);
-          if (i < buf.length - 1 && far(a, last) < MIN_STEP * unit) continue;
-          out.push(a.x, a.y); last = a;
+          const a = read(i), L = far(a, last);
+          if (i < buf.length - 1 && L < MIN_STEP * unit) continue;
+          // The samples' pressure, not its mean: with few samples after this one, the mean is late.
+          a.pr = pressure ? limitPressure(last.pr, buf[i].pr, L, w, unit) : 0.5;
+          out.push(a.x, a.y, a.pr); last = a;
         }
         return out;
       },
@@ -303,6 +308,33 @@
       x += Math.cos(hm) * speed * dt; y += Math.sin(hm) * speed * dt;
       h += w * dt;
       out.push(x, y);
+    }
+    return out;
+  }
+
+  // A pen that lifts at full speed (the tail of a quick r) isn't going on: the
+  // tip drawn ahead of it poked out past the end, and shrank back once it had
+  // lifted. Its pressure tells beforehand. `liftIn` gives the ms until it runs
+  // out, going by its fall over the newer half of `hist` ([{pr, t}]); Infinity
+  // while it holds. `shorten` keeps the first share `k` of a path [x, y, …].
+  function liftIn(hist) {
+    const b = hist[hist.length - 1];
+    if (!b) return Infinity;
+    if (!(b.pr > 0)) return 0;
+    const a = hist.find(h => h.t >= (hist[0].t + b.t) / 2);
+    const fall = (a.pr - b.pr) / (b.t - a.t);
+    return b.t - a.t >= 4 && fall > 0 ? b.pr / fall : Infinity;
+  }
+  function shorten(p, k) {
+    if (k >= 1) return p;
+    let left = 0;
+    for (let i = 2; i < p.length; i += 2) left += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+    left *= Math.max(0, k);
+    const out = p.slice(0, 2);
+    for (let i = 2; i < p.length && left > 0; i += 2) {
+      const dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1], l = Math.hypot(dx, dy), f = l > left ? left / l : 1;
+      out.push(p[i - 2] + dx * f, p[i - 1] + dy * f);
+      left -= l;
     }
     return out;
   }
@@ -1336,7 +1368,7 @@
     PAGE_W,
     exportPage, parseExport, pageName,
     newClientId, newPageId, strokeId, nextSeq,
-    clock, order, clean, roundPoints, widthAt, spread, unrepeated, trace, limitPressure, settleEnd, predict, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled, rubSpeed: (p, unit, times) => { const z = zigzag(p, unit, LOOSE); return z ? rubSpeed(z, times) / unit : 0; },
+    clock, order, clean, roundPoints, widthAt, spread, unrepeated, trace, limitPressure, settleEnd, predict, liftIn, shorten, bbox, hits, uniform, samplePiece, sampleStroke, outline, cutStroke, scribbled, rubSpeed: (p, unit, times) => { const z = zigzag(p, unit, LOOSE); return z ? rubSpeed(z, times) / unit : 0; },
     sheet, change, put, erase, merge, maxT, applyPairs, translate, twoTap, inPolygon, segDist, steady, lassoPick, clusters, morph,
     toHex8, contrast, flip, displayColor, parseCssColor, loadPens,
     migratePaper,
